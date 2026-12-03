@@ -17,7 +17,9 @@ const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const dir = resolve(args.find((a) => !a.startsWith('--')) ?? process.env.LANDSCAPE_DIR ?? 'landscape');
 const a = loadLandscape(dir);
-let flows = requiredFlows(a).flows.filter((f) => f.filtered);
+const all = requiredFlows(a).flows.filter((f) => f.filtered);
+const notAllowed = all.filter((f) => f.status !== 'allowed').length;
+let flows = all;
 if (flags.has('--missing')) flows = flows.filter((f) => f.status !== 'allowed');
 
 if (flags.has('--csv')) {
@@ -44,7 +46,6 @@ if (flags.has('--csv')) {
   const line = (r: string[]) => r.map((x, i) => x + ' '.repeat(w[i] - strip(x).length)).join('  ');
   console.log(c(1, line(head)));
   rows.forEach((r) => console.log(line(r)));
-  const missing = flows.filter((f) => f.status !== 'allowed').length;
-  console.log(`\n${flows.length} server-to-server flows cross a firewall, ${missing} not allowed`);
-  if (missing) process.exitCode = 1;
+  console.log(`\n${all.length} server-to-server flows cross a firewall, ${notAllowed} not allowed`);
+  if (notAllowed) process.exitCode = 1;
 }
