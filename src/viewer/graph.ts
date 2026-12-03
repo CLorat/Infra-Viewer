@@ -1,0 +1,246 @@
+import ELK from 'elkjs/lib/elk.bundled.js';
+import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
+import { formatPorts } from '../model/net';
+import type { Analysis, Connection, ConnectionType, Element, Zone } from '../model/types';
+
+// ---------------------------------------------------------------------------
+// Visual tree: zones contain zones and elements, elements contain the elements
+// running on them (as long as they stay in the same network zone).
+// ---------------------------------------------------------------------------
+
+export const ROOT = '__root__';
+
+export interface TreeNode {
+  id: string;
+  kind: 'zone' | 'element';
+  parent: string; // ROOT for top level
+  children: string[];
+  depth: number;
+  zone?: Zone;
+  element?: Element;
+}
+
+export function buildTree(a: Analysis): Map<string, TreeNode> {
+  const { zones, elements, connections } = a.landscape;
+  const tree = new Map<string, TreeNode>();
+  tree.set(ROOT, { id: ROOT, kind: 'zone', parent: '', children: [], depth: -1 });
+  const elById = new Map(elements.map((e) => [e.id, e]));
+  const zoneIds = new Set(zones.map((z) => z.id));
+
+  for (const z of zones) {
+    tree.set(z.id, { id: z.id, kind: 'zone', parent: z.parent && zoneIds.has(z.parent) ? z.parent : ROOT, children: [], depth: 0, zone: z });
+  }
+  for (const e of elements) {
+    const p = e.parent ? elById.get(e.parent) : undefined;
+    const parent = p && p.zone === e.zone ? p.id : e.zone ?? ROOT;
+    tree.set(e.id, { id: e.id, kind: 'element', parent, children: [], depth: 0, element: e });
+  }
+  for (const n of tree.values()) if (n.id !== ROOT) tree.get(n.parent)?.children.push(n.id);
+
+  // Drop purely logical groupings that ended up empty (e.g. a "system" whose
+  // parts all live in other zones) and have no connections of their own.
+  const connected = new Set(connections.flatMap((c) => [c.from, c.to]));
+  for (const n of [...tree.values()]) {
+    if (n.kind === 'element' && n.children.length === 0 && !n.element!.zone && !connected.has(n.id)) {
+      tree.delete(n.id);
+      const p = tree.get(n.parent);
+      if (p) p.children = p.children.filter((c) => c !== n.id);
+    }
+  }
+  const setDepth = (id: string, d: number) => {
+    const n = tree.get(id)!;
+    n.depth = d;
+    n.children.forEach((c) => setDepth(c, d + 1));
+  };
+  setDepth(ROOT, -1);
+  return tree;
+}
+
+export function ancestors(tree: Map<string, TreeNode>, id: string): string[] {
+  const out: string[] = [];
+  let n = tree.get(id);
+  while (n && n.parent && n.parent !== ROOT) {
+    out.push(n.parent);
+    n = tree.get(n.parent);
+  }
+  return out;
+}
+
+/** The node that represents `id` on screen, given the set of collapsed containers. */
+export function representative(tree: Map<string, TreeNode>, collapsed: Set<string>, id: string): string {
+  let rep = id;
+  for (const a of ancestors(tree, id)) if (collapsed.has(a)) rep = a;
+  return rep;
+}
+
+export function countDescendants(tree: Map<string, TreeNode>, id: string): number {
+  const n = tree.get(id);
+  if (!n) return 0;
+  return n.children.reduce((s, c) => s + 1 + countDescendants(tree, c), 0);
+}
+
+// ---------------------------------------------------------------------------
+// ELK layout
+// ---------------------------------------------------------------------------
+
+export const NODE_W = 220;
+export const HEADER_H = 46;
+export const ROW_H = 18;
+export const ZONE_HEADER = 34;
+
+export interface EdgeInfo {
+  id: string;
+  source: string;
+  target: string;
+  targetPort?: string;
+  connections: Connection[];
+  types: ConnectionType[];
+  label: string;
+}
+
+export interface ViewState {
+  collapsed: Set<string>;
+  types: Set<ConnectionType>;
+  direction: 'RIGHT' | 'DOWN';
+}
+
+const elk = new ELK();
+
+const textWidth = (s: string, px = 6.4) => Math.ceil(s.length * px) + 8;
+
+export function edgeLabel(cs: Connection[]): string {
+  if (cs.length === 1) {
+    const c = cs[0];
+    const port = c.ports.length ? formatPorts(c.ports) : '';
+    return [c.app ?? c.protocol, port].filter(Boolean).join(':');
+  }
+  const ports = [...new Set(cs.map((c) => formatPorts(c.ports)))];
+  return ports.length <= 2 ? `${cs.length}× :${ports.join(',')}` : `${cs.length} connections`;
+}
+
+export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewState): EdgeInfo[] {
+  const groups = new Map<string, EdgeInfo>();
+  for (const c of a.landscape.connections) {
+    if (!view.types.has(c.type)) continue;
+    if (!tree.has(c.from) || !tree.has(c.to)) continue;
+    const s = representative(tree, view.collapsed, c.from);
+    const t = representative(tree, view.collapsed, c.to);
+    if (s === t) continue;
+    if (ancestors(tree, s).includes(t) || ancestors(tree, t).includes(s)) continue;
+    const port = t === c.to && c.toInterface ? `${c.to}::${c.toInterface}` : undefined;
+    const key = `${s}|${t}|${port ?? ''}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { id: `e${groups.size}`, source: s, target: t, targetPort: port, connections: [], types: [], label: '' };
+      groups.set(key, g);
+    }
+    g.connections.push(c);
+    if (!g.types.includes(c.type)) g.types.push(c.type);
+  }
+  for (const g of groups.values()) g.label = edgeLabel(g.connections);
+  return [...groups.values()];
+}
+
+export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: ViewState, edges: EdgeInfo[]): Promise<ElkNode> {
+  const toElk = (id: string): ElkNode => {
+    const n = tree.get(id)!;
+    const isCollapsed = view.collapsed.has(id);
+    const showChildren = n.children.length > 0 && !isCollapsed;
+    const ifaces = n.element?.interfaces ?? [];
+    const ports = ifaces.map((i, idx) => ({
+      id: `${id}::${i.id}`,
+      width: 8,
+      height: 8,
+      x: -4,
+      y: (showChildren ? ZONE_HEADER + 4 : HEADER_H) + idx * ROW_H + ROW_H / 2 - 4,
+      layoutOptions: { 'elk.port.side': 'WEST' },
+    }));
+    if (n.kind === 'zone' && showChildren) {
+      const z = n.zone!;
+      const minW = textWidth(z.name, 8.2) + textWidth(`${z.trust} trust · micro-segmented · ${z.cidrs.join(', ')}`, 6.4) + 60;
+      return {
+        id,
+        layoutOptions: {
+          'elk.padding': `[top=${ZONE_HEADER + 12},left=18,bottom=18,right=18]`,
+          'elk.nodeSize.minimum': `(${Math.max(240, minW)}, 80)`,
+          'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+        },
+        children: n.children.map(toElk),
+      };
+    }
+    if (showChildren) {
+      const minW = textWidth(n.element!.name, 8) + textWidth([n.element!.kind, n.element!.tech].filter(Boolean).join(' · ')) + 80;
+      return {
+        id,
+        ports,
+        layoutOptions: {
+          'elk.padding': `[top=${ZONE_HEADER + 10 + ifaces.length * ROW_H},left=16,bottom=14,right=16]`,
+          'elk.portConstraints': 'FIXED_POS',
+          'elk.nodeSize.minimum': `(${Math.max(220, minW)}, 80)`,
+          'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+        },
+        children: n.children.map(toElk),
+      };
+    }
+    // leaf (or collapsed container)
+    const titleW = textWidth(n.element?.name ?? n.zone?.name ?? id, 7.5) + 60;
+    return {
+      id,
+      width: Math.max(NODE_W, Math.min(320, titleW)),
+      height: n.kind === 'zone' ? 70 : HEADER_H + ifaces.length * ROW_H + (ifaces.length ? 8 : 6),
+      ports,
+      layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
+    };
+  };
+
+  const elkEdges: ElkExtendedEdge[] = edges.map((e) => ({
+    id: e.id,
+    sources: [e.source],
+    targets: [e.targetPort ?? e.target],
+    labels: [{ id: `${e.id}_l`, text: e.label, width: textWidth(e.label), height: 16 }],
+  }));
+
+  const root: ElkNode = {
+    id: ROOT,
+    layoutOptions: {
+      'elk.algorithm': 'layered',
+      'elk.direction': view.direction,
+      'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+      'elk.layered.spacing.nodeNodeBetweenLayers': '70',
+      'elk.spacing.nodeNode': '28',
+      'elk.layered.spacing.edgeNodeBetweenLayers': '20',
+      'elk.spacing.edgeEdge': '12',
+      'elk.spacing.edgeLabel': '4',
+      'elk.edgeLabels.placement': 'CENTER',
+      'elk.edgeRouting': 'ORTHOGONAL',
+      'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+      'elk.padding': '[top=40,left=40,bottom=40,right=40]',
+    },
+    children: tree.get(ROOT)!.children.map(toElk),
+    edges: elkEdges,
+  };
+  return elk.layout(root);
+}
+
+/** Absolute boxes of every laid-out node. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function absoluteBoxes(root: ElkNode): Map<string, Box> {
+  const out = new Map<string, Box>();
+  const walk = (n: ElkNode, ox: number, oy: number) => {
+    for (const c of n.children ?? []) {
+      const x = ox + (c.x ?? 0);
+      const y = oy + (c.y ?? 0);
+      out.set(c.id, { x, y, w: c.width ?? 0, h: c.height ?? 0 });
+      walk(c, x, y);
+    }
+  };
+  walk(root, 0, 0);
+  return out;
+}

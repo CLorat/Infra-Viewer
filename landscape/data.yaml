@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+# Data tier (micro-segmented: even traffic inside the zone is filtered).
+
+elements:
+  - id: orders-db
+    name: Orders DB
+    kind: database
+    zone: data
+    tech: Aurora PostgreSQL 16
+    owner: team-checkout
+    ip: 10.10.3.10
+    tags: [pii, pci]
+    interfaces:
+      - { id: postgres, port: 5432, app: postgres, exposure: internal }
+    meta:
+      backup: daily, 35 days retention
+      rpo: 5m
+    connections:
+      - to: backup-vault:s3
+        type: backup
+        encrypted: true
+        auth: iam
+
+  - id: kafka
+    name: Event Bus
+    kind: queue
+    zone: data
+    tech: Amazon MSK
+    ip: 10.10.3.20
+    interfaces:
+      - { id: kafka, port: 9094, app: kafka-tls, exposure: internal }
+
+  - id: redis
+    name: Session Cache
+    kind: cache
+    zone: data
+    tech: ElastiCache Redis
+    ip: 10.10.3.30
+    interfaces:
+      - { id: redis, port: 6379, app: redis, exposure: internal }
+
+  - id: backup-vault
+    name: Backup Vault
+    kind: storage
+    zone: data
+    tech: S3 (Object Lock)
+    ip: 10.10.3.40
+    interfaces:
+      - { id: s3, port: 443, app: https, exposure: private }

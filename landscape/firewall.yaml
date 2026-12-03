@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Firewall rules / security groups as they are (or should be) deployed.
+# Rules are evaluated first-match; anything not allowed between zones is denied.
+# `npm run check` verifies that every rule is needed and none opens more than declared.
+
+firewall:
+  # --- Internet edge -------------------------------------------------------
+  - { id: fw-100, device: sg-edge-lb, from: internet, to: edge-lb, ports: 443, comment: public shop }
+  - { id: fw-101, device: sg-edge-lb, from: internet, to: edge-lb, ports: 80, comment: http → https redirect }
+  - { id: fw-110, device: vpn-partner, from: 172.16.50.10, to: sftp-gw, ports: 22, ticket: SEC-412 }
+
+  # --- DMZ → App -----------------------------------------------------------
+  - { id: fw-200, device: sg-app, from: edge-lb, to: storefront, ports: 8080 }
+  - { id: fw-201, device: sg-app, from: edge-lb, to: checkout-api, ports: "8443-8444" }
+
+  # --- App → Data ----------------------------------------------------------
+  - { id: fw-300, device: sg-data, from: app, to: orders-db, ports: "5432" }
+  - { id: fw-301, device: sg-data, from: [checkout-api, order-worker], to: kafka, ports: 9094 }
+  - { id: fw-302, device: sg-data, from: storefront, to: redis, ports: 6379 }
+  - { id: fw-303, device: sg-data, from: orders-db, to: backup-vault, ports: 443 }
+
+  # --- App → DMZ / Egress --------------------------------------------------
+  - { id: fw-400, device: sg-app, from: order-worker, to: sftp-gw, ports: 22 }
+  - { id: fw-410, device: nat-egress, from: checkout-api, to: psp, ports: 443 }
+  - { id: fw-411, device: nat-egress, from: app, to: internet, ports: 443, comment: "TODO: narrow down – generic egress" }
+
+  # --- Office / Management -------------------------------------------------
+  - { id: fw-500, device: vpn-office, from: office, to: admin-ui, ports: 8081 }
+  - { id: fw-501, device: vpn-office, from: office, to: bastion, ports: 22 }
+  - { id: fw-502, device: vpn-office, from: office, to: grafana, ports: 3000 }
+  - { id: fw-510, device: sg-app, from: bastion, to: k8s-prod, ports: 443 }
+  - { id: fw-520, device: sg-app, from: monitoring, to: app, ports: "8080-8443" }

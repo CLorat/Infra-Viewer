@@ -1,0 +1,376 @@
+import type { Index } from '../model/check';
+import { formatPorts } from '../model/net';
+import type { Analysis, Connection, Finding, FirewallRule, Meta } from '../model/types';
+import type { Selection } from './Canvas';
+import type { EdgeInfo } from './graph';
+import { CONNECTION_COLORS, CONNECTION_LABEL, EXPOSURE_STYLE, KIND_ICON, SEVERITY_COLOR, SEVERITY_ICON, TRUST_STYLE } from './theme';
+
+interface Props {
+  analysis: Analysis;
+  ix: Index;
+  selection: Selection;
+  edges: Map<string, EdgeInfo>;
+  findingsByRef: Map<string, Finding[]>;
+  onFocus(id: string): void;
+  onClose(): void;
+}
+
+export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus, onClose }: Props) {
+  if (!selection) return null;
+  const Link = ({ id }: { id: string }) => (
+    <button className="link" onClick={() => onFocus(id)}>
+      {ix.el.get(id)?.name ?? ix.zone.get(id)?.name ?? id}
+    </button>
+  );
+  const rules = new Map(analysis.landscape.firewall.map((r) => [r.id, r]));
+
+  let body: React.ReactNode = null;
+  if (selection.kind === 'edge') {
+    const e = edges.get(selection.id);
+    if (!e) return null;
+    body = (
+      <>
+        <h2>
+          <Link id={e.source} /> → <Link id={e.target} />
+        </h2>
+        <p className="muted">{e.connections.length} connection(s)</p>
+        {e.connections.map((c) => (
+          <ConnectionCard key={c.id} c={c} analysis={analysis} rules={rules} findings={findingsByRef.get(c.id) ?? []} Link={Link} />
+        ))}
+      </>
+    );
+  } else {
+    const z = ix.zone.get(selection.id);
+    const el = ix.el.get(selection.id);
+    if (z) {
+      const st = TRUST_STYLE[z.trust];
+      const inZone = (id: string) => ix.zoneChain(ix.el.get(id)?.zone).includes(z.id);
+      const ingress = analysis.landscape.firewall.filter((r) => r.to.some((t) => t === z.id || (ix.el.has(t) && inZone(t)) || t === 'any'));
+      const egress = analysis.landscape.firewall.filter((r) => r.from.some((f) => f === z.id || (ix.el.has(f) && inZone(f))));
+      body = (
+        <>
+          <h2>🛡 {z.name}</h2>
+          <div className="pill" style={{ background: st.fill, color: st.stroke, borderColor: st.stroke }}>
+            {st.label}
+          </div>
+          {z.microsegmented && <div className="pill">micro-segmented</div>}
+          <dl>
+            <dt>id</dt>
+            <dd>
+              <code>{z.id}</code>
+            </dd>
+            {z.cidrs.length > 0 && (
+              <>
+                <dt>CIDRs</dt>
+                <dd>{z.cidrs.map((c) => <code key={c}>{c} </code>)}</dd>
+              </>
+            )}
+            {z.parent && (
+              <>
+                <dt>inside</dt>
+                <dd>
+                  <Link id={z.parent} />
+                </dd>
+              </>
+            )}
+            <dt>defined in</dt>
+            <dd className="muted">{z.source.file}</dd>
+          </dl>
+          {z.description && <p>{z.description}</p>}
+          <MetaTable meta={z.meta} />
+          <h3>Ingress rules ({ingress.length})</h3>
+          <RuleList rules={ingress} analysis={analysis} />
+          <h3>Egress rules ({egress.length})</h3>
+          <RuleList rules={egress} analysis={analysis} />
+        </>
+      );
+    } else if (el) {
+      const outgoing = analysis.landscape.connections.filter((c) => c.from === el.id);
+      const incoming = analysis.landscape.connections.filter((c) => c.to === el.id);
+      const parents = ix.elementChain(el.id).slice(1);
+      const children = ix.children.get(el.id) ?? [];
+      const reach = analysis.reachability.filter((r) => r.element === el.id);
+      const fs = findingsByRef.get(el.id) ?? [];
+      const exposed = analysis.exposed[el.id];
+      body = (
+        <>
+          <h2>
+            {KIND_ICON[el.kind]} {el.name}
+          </h2>
+          <div className="pills">
+            <span className="pill">{el.kind}</span>
+            {exposed && <span className="pill danger">🌐 reachable from internet</span>}
+            {el.tags.map((t) => (
+              <span className="pill tag" key={t}>
+                #{t}
+              </span>
+            ))}
+          </div>
+          {el.description && <p>{el.description}</p>}
+          <dl>
+            <dt>id</dt>
+            <dd>
+              <code>{el.id}</code>
+            </dd>
+            {el.tech && (
+              <>
+                <dt>tech</dt>
+                <dd>{el.tech}</dd>
+              </>
+            )}
+            {el.owner && (
+              <>
+                <dt>owner</dt>
+                <dd>{el.owner}</dd>
+              </>
+            )}
+            <dt>zone</dt>
+            <dd>
+              {el.zone ? (
+                ix
+                  .zoneChain(el.zone)
+                  .reverse()
+                  .map((zid, i) => (
+                    <span key={zid}>
+                      {i > 0 && ' › '}
+                      <Link id={zid} />
+                    </span>
+                  ))
+              ) : (
+                <span className="muted">none</span>
+              )}
+            </dd>
+            {parents.length > 0 && (
+              <>
+                <dt>runs on</dt>
+                <dd>
+                  {parents.map((p, i) => (
+                    <span key={p}>
+                      {i > 0 && ' › '}
+                      <Link id={p} />
+                    </span>
+                  ))}
+                </dd>
+              </>
+            )}
+            {el.ips.length > 0 && (
+              <>
+                <dt>IP</dt>
+                <dd>{el.ips.map((c) => <code key={c}>{c} </code>)}</dd>
+              </>
+            )}
+            {children.length > 0 && (
+              <>
+                <dt>hosts</dt>
+                <dd>
+                  {children.map((c, i) => (
+                    <span key={c.id}>
+                      {i > 0 && ', '}
+                      <Link id={c.id} />
+                    </span>
+                  ))}
+                </dd>
+              </>
+            )}
+            <dt>defined in</dt>
+            <dd className="muted">{el.source.file}</dd>
+          </dl>
+          {Object.keys(el.links).length > 0 && (
+            <div className="links">
+              {Object.entries(el.links).map(([k, v]) => (
+                <a key={k} href={v} target="_blank" rel="noreferrer">
+                  {k} ↗
+                </a>
+              ))}
+            </div>
+          )}
+
+          {fs.length > 0 && (
+            <>
+              <h3>Findings ({fs.length})</h3>
+              <FindingList findings={fs} />
+            </>
+          )}
+
+          {el.interfaces.length > 0 && (
+            <>
+              <h3>Interfaces</h3>
+              <table className="tbl">
+                <tbody>
+                  {el.interfaces.map((i) => {
+                    const ex = EXPOSURE_STYLE[i.exposure];
+                    const r = reach.filter((x) => x.interfaceId === `${el.id}:${i.id}`);
+                    return (
+                      <tr key={i.id}>
+                        <td>
+                          <b>{i.name}</b>
+                          <div className="muted">
+                            {i.protocol}/{formatPorts(i.ports)} {i.app}
+                          </div>
+                          {i.endpoint && <div className="muted">{i.endpoint}</div>}
+                        </td>
+                        <td>
+                          <span className="pill" style={{ color: ex.color, borderColor: ex.color }}>
+                            {ex.icon} {ex.label}
+                          </span>
+                          <div className="muted small">
+                            {r.length === 0 ? 'no firewall rule opens it' : 'open for: '}
+                            {r.map((x) => (
+                              <div key={x.ruleId} className={x.fromUntrusted ? 'danger-text' : ''}>
+                                {x.sources.join(', ')} <code>{x.ruleId}</code>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
+          )}
+
+          <h3>Outgoing ({outgoing.length})</h3>
+          {outgoing.map((c) => (
+            <ConnectionCard key={c.id} c={c} analysis={analysis} rules={rules} findings={findingsByRef.get(c.id) ?? []} Link={Link} compact />
+          ))}
+          <h3>Incoming ({incoming.length})</h3>
+          {incoming.map((c) => (
+            <ConnectionCard key={c.id} c={c} analysis={analysis} rules={rules} findings={findingsByRef.get(c.id) ?? []} Link={Link} compact />
+          ))}
+          <MetaTable meta={el.meta} />
+        </>
+      );
+    }
+  }
+
+  return (
+    <aside className="sidebar">
+      <button className="close" onClick={onClose} title="Close">
+        ✕
+      </button>
+      {body}
+    </aside>
+  );
+}
+
+function ConnectionCard({
+  c,
+  analysis,
+  rules,
+  findings,
+  Link,
+  compact,
+}: {
+  c: Connection;
+  analysis: Analysis;
+  rules: Map<string, FirewallRule>;
+  findings: Finding[];
+  Link: (p: { id: string }) => React.ReactElement;
+  compact?: boolean;
+}) {
+  const ruleIds = analysis.connectionRules[c.id] ?? [];
+  const filtered = analysis.connectionFiltered[c.id];
+  return (
+    <div className="conn" style={{ borderLeftColor: CONNECTION_COLORS[c.type] }}>
+      <div>
+        <Link id={c.from} /> → <Link id={c.to} />
+        {c.toInterface && <span className="muted">:{c.toInterface}</span>}
+      </div>
+      <div className="muted small">
+        <span style={{ color: CONNECTION_COLORS[c.type] }}>{CONNECTION_LABEL[c.type]}</span> · {c.protocol}/{formatPorts(c.ports)}
+        {c.app ? ` · ${c.app}` : ''} · {c.encrypted === true ? '🔒 encrypted' : c.encrypted === false ? '🔓 plaintext' : '❔ encryption unknown'}
+        {c.auth ? ` · auth: ${c.auth}` : ''}
+      </div>
+      {c.description && <div className="small">{c.description}</div>}
+      {c.data.length > 0 && <div className="small">data: {c.data.map((d) => <span key={d} className="pill tag">{d}</span>)}</div>}
+      <div className="small">
+        {filtered ? (
+          ruleIds.length ? (
+            <>
+              🧱 allowed by{' '}
+              {ruleIds.map((r) => (
+                <code key={r} title={ruleTitle(rules.get(r))}>
+                  {r}{' '}
+                </code>
+              ))}
+            </>
+          ) : (
+            <span className="danger-text">🧱 no firewall rule allows this</span>
+          )
+        ) : (
+          <span className="muted">same zone – not filtered</span>
+        )}
+      </div>
+      {!compact && <div className="muted small">defined in {c.source.file}</div>}
+      {findings.length > 0 && <FindingList findings={findings} />}
+    </div>
+  );
+}
+
+const ruleTitle = (r?: FirewallRule) =>
+  r ? `${r.action} ${r.from.join(',')} → ${r.to.join(',')} ${r.protocol}/${formatPorts(r.ports)}${r.comment ? ' – ' + r.comment : ''}` : '';
+
+function RuleList({ rules, analysis }: { rules: FirewallRule[]; analysis: Analysis }) {
+  if (!rules.length) return <p className="muted small">none</p>;
+  return (
+    <table className="tbl small">
+      <tbody>
+        {rules.map((r) => (
+          <tr key={r.id}>
+            <td>
+              <code>{r.id}</code>
+            </td>
+            <td>
+              <span className={r.action === 'deny' ? 'danger-text' : ''}>{r.action}</span> {r.from.join(', ')} → {r.to.join(', ')}{' '}
+              <b>
+                {r.protocol}/{formatPorts(r.ports)}
+              </b>
+              {r.comment && <div className="muted">{r.comment}</div>}
+              <div className="muted">used by {analysis.ruleUsage[r.id]?.length ?? 0} connection(s)</div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function FindingList({ findings, onClick }: { findings: Finding[]; onClick?: (f: Finding) => void }) {
+  return (
+    <ul className="findings">
+      {findings.map((f, i) => (
+        <li key={i} onClick={() => onClick?.(f)} className={onClick ? 'clickable' : ''}>
+          <span style={{ color: SEVERITY_COLOR[f.severity] }}>{SEVERITY_ICON[f.severity]}</span>
+          <div>
+            <div>{f.message}</div>
+            <div className="muted small">
+              {f.code}
+              {f.file ? ` · ${f.file}` : ''}
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MetaTable({ meta }: { meta: Meta }) {
+  const entries = Object.entries(meta);
+  if (!entries.length) return null;
+  return (
+    <>
+      <h3>Metadata</h3>
+      <table className="tbl small">
+        <tbody>
+          {entries.map(([k, v]) => (
+            <tr key={k}>
+              <td className="muted">{k}</td>
+              <td>{typeof v === 'object' ? <code>{JSON.stringify(v)}</code> : String(v)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}

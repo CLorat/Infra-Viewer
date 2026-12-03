@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Network zones and global security policies.
+# Every connection between two different zones must be allowed by a firewall rule
+# (see firewall.yaml). Zones marked `microsegmented: true` also filter internally.
+title: Webshop – Production Landscape
+
+zones:
+  - id: internet
+    name: Internet
+    trust: untrusted
+    cidrs: [0.0.0.0/0]
+
+  - id: partner-net
+    name: Logistics Partner (site-to-site VPN)
+    trust: partner
+    cidrs: [172.16.50.0/24]
+
+  - id: office
+    name: Office LAN
+    trust: medium
+    cidrs: [10.20.0.0/16]
+
+  - id: aws-prod
+    name: AWS eu-central-1 · VPC prod
+    trust: medium
+    cidrs: [10.10.0.0/16]
+    meta: { account: "1234-5678-9012", region: eu-central-1 }
+    zones:
+      - id: dmz
+        name: DMZ (public subnets)
+        trust: low
+        cidrs: [10.10.1.0/24]
+      - id: app
+        name: App subnets
+        trust: medium
+        cidrs: [10.10.2.0/24]
+      - id: data
+        name: Data subnets
+        trust: high
+        microsegmented: true
+        cidrs: [10.10.3.0/24]
+      - id: mgmt
+        name: Management
+        trust: restricted
+        cidrs: [10.10.9.0/24]
+
+policies:
+  - id: no-internet-to-data
+    description: The data tier must never be reachable from the internet
+    deny: { from: internet, to: data }
+  - id: no-dmz-to-data
+    description: DMZ hosts must go through the app tier
+    deny: { from: dmz, to: data }
+  - id: tls-from-outside
+    description: Traffic from outside the VPC must be encrypted
+    requireEncryption: { from: [internet, partner-net], to: any }

@@ -1,0 +1,26 @@
+name: landscape
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Fails the build when a connection is not allowed, a rule exposes more than
+      # declared, or a policy is violated. Add --strict to also fail on warnings.
+      - run: npm run check
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: landscape-viewer
+          path: dist

@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+# External actors and everything at the edge (DMZ).
+
+elements:
+  - id: customer
+    name: Customer
+    kind: person
+    zone: internet
+    description: Shop visitors using a browser or the mobile app
+    connections:
+      - to: edge-lb:https
+        type: sync
+        encrypted: true
+        description: Browse shop, place orders
+
+  - id: psp
+    name: Payment Service Provider
+    kind: saas
+    zone: internet
+    tech: REST API
+    interfaces:
+      - { id: api, port: 443, app: https, exposure: public, endpoint: "https://api.psp.example" }
+    connections:
+      - to: edge-lb:https
+        type: async
+        encrypted: true
+        auth: hmac-signature
+        description: Payment status webhooks
+
+  - id: logistics
+    name: Logistics Partner
+    kind: external
+    zone: partner-net
+    ip: 172.16.50.10
+    connections:
+      - to: sftp-gw:sftp
+        type: data
+        encrypted: true
+        auth: ssh-key
+        data: [shipping-labels]
+        description: Pulls shipment files every 15 min
+
+  - id: edge-lb
+    name: Edge Load Balancer + WAF
+    kind: loadbalancer
+    zone: dmz
+    tech: AWS ALB + WAF
+    owner: team-platform
+    interfaces:
+      - { id: https, port: 443, app: https, exposure: public, endpoint: "https://shop.example.com" }
+      - { id: http, port: 80, app: http, exposure: public, description: Redirects to https only }
+    connections:
+      - to: storefront:http
+        type: sync
+        encrypted: true
+      - to: checkout-api:https
+        type: sync
+        encrypted: true
+      - to: checkout-api:webhook
+        type: async
+        encrypted: true
+        description: forwards PSP webhooks
+
+  - id: sftp-gw
+    name: SFTP Gateway
+    kind: host
+    zone: dmz
+    tech: OpenSSH on EC2
+    ip: 10.10.1.20
+    owner: team-integration
+    interfaces:
+      - { id: sftp, port: 22, app: sftp, exposure: partner }
+    links:
+      runbook: https://wiki.example.com/runbooks/sftp-gw

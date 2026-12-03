@@ -1,0 +1,100 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+# Application tier: the Kubernetes cluster and what runs on it.
+
+elements:
+  - id: k8s-prod
+    name: EKS prod
+    kind: cluster
+    zone: app
+    tech: Kubernetes 1.31
+    owner: team-platform
+    interfaces:
+      - { id: api, port: 443, app: https, exposure: internal, description: Kubernetes API server }
+    children:
+      - id: ns-shop
+        name: namespace shop
+        kind: namespace
+        children:
+          - id: storefront
+            name: Storefront
+            kind: webapp
+            tech: Next.js
+            owner: team-shop
+            interfaces:
+              - { id: http, port: 8080, app: http, exposure: internal }
+            connections:
+              - to: checkout-api:https
+                type: sync
+                encrypted: true
+                auth: jwt
+              - to: redis:redis
+                type: sync
+                encrypted: true
+                description: session cache
+            links:
+              repo: https://git.example.com/shop/storefront
+
+          - id: checkout-api
+            name: Checkout API
+            kind: service
+            tech: Kotlin / Spring Boot
+            owner: team-checkout
+            tags: [pci]
+            interfaces:
+              - { id: https, port: 8443, app: https, exposure: internal }
+              - { id: webhook, port: 8444, app: https, exposure: internal }
+            connections:
+              - to: orders-db:postgres
+                type: sync
+                encrypted: true
+                auth: password
+                data: [orders, pii]
+              - to: kafka:kafka
+                type: async
+                encrypted: true
+                auth: mtls
+                description: publishes OrderPlaced
+              - to: psp:api
+                type: sync
+                encrypted: true
+                auth: api-key
+                data: [payment-token]
+                description: Authorize / capture payments
+
+          - id: order-worker
+            name: Order Worker
+            kind: service
+            tech: Kotlin
+            owner: team-checkout
+            connections:
+              - to: kafka:kafka
+                type: async
+                encrypted: true
+                auth: mtls
+                description: consumes OrderPlaced
+              - to: orders-db:postgres
+                type: sync
+                encrypted: true
+                auth: password
+              - to: sftp-gw:sftp
+                type: data
+                encrypted: true
+                auth: ssh-key
+                description: drops shipment files for logistics
+
+      - id: ns-ops
+        name: namespace ops
+        kind: namespace
+        children:
+          - id: admin-ui
+            name: Backoffice UI
+            kind: webapp
+            tech: React
+            owner: team-shop
+            interfaces:
+              - { id: https, port: 8081, app: https, exposure: internal }
+            connections:
+              - to: orders-db:postgres
+                type: sync
+                encrypted: true
+                auth: password

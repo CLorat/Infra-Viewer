@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+# Operations: people, management access and monitoring.
+
+elements:
+  - id: support-agent
+    name: Support Agent
+    kind: person
+    zone: office
+    connections:
+      - to: admin-ui:https
+        type: sync
+        encrypted: true
+        auth: oidc
+
+  - id: sre
+    name: SRE on call
+    kind: person
+    zone: office
+    connections:
+      - to: bastion:ssh
+        type: management
+        encrypted: true
+        auth: ssh-cert
+      - to: grafana:http
+        type: monitoring
+        encrypted: false
+        auth: oidc
+
+  - id: bastion
+    name: Bastion Host
+    kind: host
+    zone: mgmt
+    ip: 10.10.9.5
+    tech: Amazon Linux, SSM
+    interfaces:
+      - { id: ssh, port: 22, app: ssh, exposure: internal }
+    connections:
+      - to: k8s-prod:api
+        type: management
+        encrypted: true
+        description: kubectl against the API server
+
+  - id: monitoring
+    name: Monitoring Stack
+    kind: system
+    zone: mgmt
+    children:
+      - id: prometheus
+        name: Prometheus
+        kind: service
+        ip: 10.10.9.20
+        interfaces:
+          - { id: http, port: 9090, app: http, exposure: private }
+        connections:
+          - to: storefront:http
+            type: monitoring
+            encrypted: false
+            description: scrape /metrics
+          - to: checkout-api:https
+            type: monitoring
+            encrypted: true
+            description: scrape /actuator/prometheus
+      - id: grafana
+        name: Grafana
+        kind: webapp
+        ip: 10.10.9.21
+        interfaces:
+          - { id: http, port: 3000, app: http, exposure: internal }
+        connections:
+          - to: prometheus:http
+            type: monitoring

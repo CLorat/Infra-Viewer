@@ -1,0 +1,413 @@
+import type { ElkEdgeSection, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { formatPorts } from '../model/net';
+import type { Analysis, Severity } from '../model/types';
+import { absoluteBoxes, countDescendants, HEADER_H, ROOT, ROW_H, ZONE_HEADER, type EdgeInfo, type TreeNode } from './graph';
+import { CONNECTION_COLORS, CONNECTION_DASH, EXPOSURE_STYLE, KIND_COLOR, KIND_ICON, SEVERITY_COLOR, TRUST_STYLE } from './theme';
+
+export type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null;
+
+export interface Emphasis {
+  /** If set, everything not in these sets is dimmed. */
+  nodes?: Set<string>;
+  edges?: Set<string>;
+  /** Extra highlight (e.g. internet-exposed). */
+  hot?: Set<string>;
+  /** hop distance labels (exposure mode). */
+  hops?: Map<string, number>;
+}
+
+export interface CanvasHandle {
+  fit(): void;
+  focus(id: string): void;
+  zoom(f: number): void;
+  svg(): SVGSVGElement | null;
+}
+
+interface Props {
+  analysis: Analysis;
+  tree: Map<string, TreeNode>;
+  layout: ElkNode | null;
+  edges: EdgeInfo[];
+  collapsed: Set<string>;
+  selection: Selection;
+  emphasis: Emphasis;
+  severityByRef: Map<string, { error: number; warning: number; info: number }>;
+  onSelect(sel: Selection): void;
+  onToggle(id: string): void;
+}
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref) {
+  const { analysis, tree, layout, edges, collapsed, selection, emphasis, severityByRef, onSelect, onToggle } = props;
+  const wrap = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [t, setT] = useState({ x: 0, y: 0, k: 1 });
+  const tRef = useRef(t);
+  tRef.current = t;
+  const drag = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
+  const boxes = useMemo(() => (layout ? absoluteBoxes(layout) : new Map()), [layout]);
+  const edgeById = useMemo(() => new Map(edges.map((e) => [e.id, e])), [edges]);
+  const exposed = analysis.exposed;
+
+  const fit = useCallback(() => {
+    if (!layout || !wrap.current) return;
+    const W = wrap.current.clientWidth;
+    const H = wrap.current.clientHeight;
+    const k = clamp(Math.min(W / (layout.width ?? 1), H / (layout.height ?? 1)) * 0.95, 0.05, 2);
+    setT({ k, x: (W - (layout.width ?? 0) * k) / 2, y: (H - (layout.height ?? 0) * k) / 2 });
+  }, [layout]);
+
+  const focus = useCallback(
+    (id: string) => {
+      const b = boxes.get(id);
+      if (!b || !wrap.current) return;
+      // keep clear of the details sidebar on the right
+      const W = wrap.current.clientWidth - (wrap.current.clientWidth > 900 ? 400 : 0);
+      const H = wrap.current.clientHeight;
+      const k = clamp(Math.min(W / (b.w + 200), H / (b.h + 200), 1.4), 0.1, 2);
+      setT({ k, x: W / 2 - (b.x + b.w / 2) * k, y: H / 2 - (b.y + b.h / 2) * k });
+    },
+    [boxes],
+  );
+
+  const zoomBy = useCallback((f: number, cx?: number, cy?: number) => {
+    const el = wrap.current;
+    if (!el) return;
+    const { x, y, k } = tRef.current;
+    const mx = cx ?? el.clientWidth / 2;
+    const my = cy ?? el.clientHeight / 2;
+    const k2 = clamp(k * f, 0.05, 4);
+    setT({ k: k2, x: mx - ((mx - x) * k2) / k, y: my - ((my - y) * k2) / k });
+  }, []);
+
+  useImperativeHandle(ref, () => ({ fit, focus, zoom: (f) => zoomBy(f), svg: () => svgRef.current }), [fit, focus, zoomBy]);
+
+  // fit once on first layout
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (layout && !fitted.current) {
+      fitted.current = true;
+      fit();
+    }
+  }, [layout, fit]);
+
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const r = el.getBoundingClientRect();
+      // mouse wheel / pinch → zoom at cursor; two-finger trackpad scroll or shift+wheel → pan
+      const pan = !ev.ctrlKey && (Math.abs(ev.deltaX) > 0 || ev.shiftKey);
+      if (pan) {
+        setT((p) => ({ ...p, x: p.x - (ev.shiftKey && !ev.deltaX ? ev.deltaY : ev.deltaX), y: p.y - (ev.shiftKey ? 0 : ev.deltaY) }));
+      } else {
+        const unit = ev.deltaMode === 1 ? 16 : 1;
+        zoomBy(Math.exp(-ev.deltaY * unit * (ev.ctrlKey ? 0.01 : 0.0015)), ev.clientX - r.left, ev.clientY - r.top);
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomBy]);
+
+  const onPointerDown = (ev: React.PointerEvent) => {
+    if (ev.button !== 0 && ev.button !== 1) return;
+    drag.current = { x: ev.clientX, y: ev.clientY, tx: t.x, ty: t.y, moved: false };
+  };
+  const onPointerMove = (ev: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = ev.clientX - d.x;
+    const dy = ev.clientY - d.y;
+    if (!d.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+      d.moved = true;
+      // capture only once a drag really starts, so plain clicks still reach nodes
+      (ev.currentTarget as Element).setPointerCapture(ev.pointerId);
+    }
+    if (d.moved) setT((p) => ({ ...p, x: d.tx + dx, y: d.ty + dy }));
+  };
+  const onPointerUp = () => {
+    setTimeout(() => (drag.current = null), 0);
+  };
+  const click = (fn: () => void) => (ev: React.MouseEvent) => {
+    ev.stopPropagation();
+    if (drag.current?.moved) return;
+    fn();
+  };
+
+  const dimNode = (id: string) => !!emphasis.nodes && !emphasis.nodes.has(id);
+  const dimEdge = (id: string) => !!emphasis.edges && !emphasis.edges.has(id);
+  const detail = t.k > 0.45;
+
+  // ----------------------------------------------------------------- nodes
+  const renderNode = (n: ElkNode): React.ReactNode => {
+    const info = tree.get(n.id);
+    if (!info) return null;
+    const w = n.width ?? 0;
+    const h = n.height ?? 0;
+    const isSel = selection?.kind === 'node' && selection.id === n.id;
+    const expanded = info.children.length > 0 && !collapsed.has(n.id);
+    const sev = severityByRef.get(n.id);
+    const dim = dimNode(n.id);
+    const hot = emphasis.hot?.has(n.id);
+    const hop = emphasis.hops?.get(n.id);
+    const children = (n.children ?? []).map(renderNode);
+    const common = {
+      className: `node${dim ? ' dim' : ''}${isSel ? ' selected' : ''}${hot ? ' hot' : ''}`,
+      style: { transform: `translate(${n.x ?? 0}px, ${n.y ?? 0}px)` },
+      onClick: click(() => onSelect({ kind: 'node', id: n.id })),
+      onDoubleClick: (ev: React.MouseEvent) => {
+        ev.stopPropagation();
+        if (info.children.length) onToggle(n.id);
+      },
+    };
+
+    if (info.kind === 'zone') {
+      const z = info.zone!;
+      const st = TRUST_STYLE[z.trust];
+      if (expanded) {
+        return (
+          <g key={n.id} {...common} className={`${common.className} zone`}>
+            <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 1.5} strokeDasharray="8 5" />
+            <g className="zone-header">
+              <text x={16} y={24} className="zone-title" fill={st.stroke}>
+                {z.trust === 'untrusted' ? '🌍 ' : '🛡 '}
+                {z.name}
+              </text>
+              <text x={w - 14} y={24} textAnchor="end" className="zone-sub" fill={st.stroke}>
+                {st.label}
+                {z.microsegmented ? ' · micro-segmented' : ''}
+                {z.cidrs.length && z.trust !== 'untrusted' ? ` · ${z.cidrs.join(', ')}` : ''}
+              </text>
+            </g>
+            <ToggleButton x={w - 14} y={36} expanded onClick={click(() => onToggle(n.id))} />
+            {children}
+          </g>
+        );
+      }
+      return (
+        <g key={n.id} {...common}>
+          <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 2} strokeDasharray="8 5" />
+          <text x={16} y={28} className="zone-title" fill={st.stroke}>
+            🛡 {z.name}
+          </text>
+          <text x={16} y={50} className="zone-sub" fill={st.stroke}>
+            {countDescendants(tree, n.id)} elements · {st.label}
+          </text>
+          <ToggleButton x={w - 14} y={14} expanded={false} onClick={click(() => onToggle(n.id))} />
+        </g>
+      );
+    }
+
+    const e = info.element!;
+    const color = KIND_COLOR[e.kind] ?? '#475569';
+    const ifaceY0 = expanded ? ZONE_HEADER + 4 : HEADER_H;
+    const ifaces = e.interfaces.map((i, idx) => {
+      const ex = EXPOSURE_STYLE[i.exposure];
+      const y = ifaceY0 + idx * ROW_H;
+      const isExposed = exposed[e.id]?.interfaces.includes(i.id);
+      return (
+        <g key={i.id} className="iface">
+          <rect x={-4} y={y + ROW_H / 2 - 4} width={8} height={8} rx={2} fill={ex.color} stroke="#fff" strokeWidth={1} />
+          <text x={12} y={y + 13} className="iface-text">
+            <tspan className="iface-port">{formatPorts(i.ports)}</tspan>
+            <tspan dx={6}>{i.app ?? i.protocol}</tspan>
+            <tspan dx={6} fill={ex.color} className="iface-exp">
+              {isExposed ? '🌐 ' : ''}
+              {ex.label}
+            </tspan>
+          </text>
+        </g>
+      );
+    });
+    const badges = (
+      <g transform={`translate(${w - 8}, -8)`}>
+        {sev && (sev.error || sev.warning) ? (
+          <g>
+            <circle r={10} fill={sev.error ? SEVERITY_COLOR.error : SEVERITY_COLOR.warning} />
+            <text textAnchor="middle" y={4} className="badge-text">
+              {sev.error || sev.warning}
+            </text>
+          </g>
+        ) : null}
+        {exposed[e.id] ? (
+          <g transform="translate(-24,0)">
+            <circle r={10} fill="#fff" stroke={SEVERITY_COLOR.error} strokeWidth={1.5} />
+            <text textAnchor="middle" y={4} fontSize={12}>
+              🌐
+            </text>
+          </g>
+        ) : null}
+        {hop !== undefined && hop > 0 ? (
+          <g transform="translate(-48,0)">
+            <rect x={-14} y={-9} width={28} height={18} rx={9} fill="#7f1d1d" />
+            <text textAnchor="middle" y={4} className="badge-text">
+              +{hop}
+            </text>
+          </g>
+        ) : null}
+      </g>
+    );
+
+    if (expanded) {
+      return (
+        <g key={n.id} {...common} className={`${common.className} container`}>
+          <rect width={w} height={h} rx={10} fill="rgba(255,255,255,0.72)" stroke={color} strokeWidth={isSel ? 3 : 1.2} />
+          <text x={14} y={22} className="container-title">
+            {KIND_ICON[e.kind]} {e.name}
+          </text>
+          <text x={w - 34} y={22} textAnchor="end" className="node-sub">
+            {[e.kind, e.tech].filter(Boolean).join(' · ')}
+          </text>
+          <ToggleButton x={w - 14} y={16} expanded onClick={click(() => onToggle(n.id))} />
+          {ifaces}
+          {badges}
+          {children}
+        </g>
+      );
+    }
+    const hidden = info.children.length ? countDescendants(tree, n.id) : 0;
+    return (
+      <g key={n.id} {...common} className={`${common.className} leaf`}>
+        <rect width={w} height={h} rx={8} className="leaf-bg" stroke={isSel ? '#0f172a' : color} strokeWidth={isSel ? 2.5 : 1.2} />
+        <rect width={5} height={h} rx={2} fill={color} />
+        <text x={14} y={20} className="node-title">
+          {KIND_ICON[e.kind]} {e.name}
+        </text>
+        <text x={14} y={37} className="node-sub">
+          {[e.tech ?? e.kind, e.owner].filter(Boolean).join(' · ')}
+        </text>
+        {ifaces}
+        {hidden > 0 && (
+          <g onClick={click(() => onToggle(n.id))} className="expander">
+            <rect x={w - 46} y={h - 22} width={40} height={16} rx={8} fill="#e2e8f0" />
+            <text x={w - 26} y={h - 10} textAnchor="middle" className="node-sub">
+              +{hidden}
+            </text>
+          </g>
+        )}
+        {badges}
+      </g>
+    );
+  };
+
+  // ----------------------------------------------------------------- edges
+  const containerOffset = (cid: string | undefined) => {
+    if (!cid || cid === ROOT) return { x: 0, y: 0 };
+    const b = boxes.get(cid);
+    return b ? { x: b.x, y: b.y } : { x: 0, y: 0 };
+  };
+  const colorsUsed = new Set<string>(['#475569', SEVERITY_COLOR.error, '#0f172a']);
+  const edgeEls = (layout?.edges ?? []).map((le: ElkExtendedEdge & { container?: string }) => {
+    const info = edgeById.get(le.id);
+    if (!info) return null;
+    const off = containerOffset(le.container);
+    const d = (le.sections ?? [])
+      .map((s: ElkEdgeSection) =>
+        [s.startPoint, ...(s.bendPoints ?? []), s.endPoint].map((p, i) => `${i ? 'L' : 'M'}${p.x + off.x},${p.y + off.y}`).join(' '),
+      )
+      .join(' ');
+    const worst = worstSeverity(info, severityByRef);
+    const unencrypted = info.connections.some((c) => c.encrypted === false);
+    const encrypted = info.connections.every((c) => c.encrypted === true);
+    const base = info.types.length === 1 ? CONNECTION_COLORS[info.types[0]] : '#475569';
+    const isSel = selection?.kind === 'edge' && selection.id === info.id;
+    const color = worst === 'error' ? SEVERITY_COLOR.error : isSel ? '#0f172a' : base;
+    colorsUsed.add(color);
+    const dash = info.types.length === 1 ? CONNECTION_DASH[info.types[0]] : undefined;
+    const lbl = le.labels?.[0];
+    const dim = dimEdge(info.id);
+    const showLabel = detail || isSel || (emphasis.edges?.has(info.id) ?? false);
+    const filteredByFw = info.connections.some((c) => analysis.connectionFiltered[c.id]);
+    return (
+      <g key={info.id} className={`edge${dim ? ' dim' : ''}${isSel ? ' selected' : ''}`} onClick={click(() => onSelect({ kind: 'edge', id: info.id }))}>
+        <path d={d} className="edge-hit" />
+        <path
+          d={d}
+          fill="none"
+          stroke={color}
+          strokeWidth={isSel ? 3 : worst === 'error' ? 2.5 : info.connections.length > 1 ? 2 : 1.5}
+          strokeDasharray={dash}
+          markerEnd={`url(#arrow-${color.slice(1)})`}
+        />
+        {lbl && showLabel && (
+          <g transform={`translate(${(lbl.x ?? 0) + off.x}, ${(lbl.y ?? 0) + off.y})`} className="edge-label">
+            <rect
+              x={-2}
+              y={-1}
+              width={(lbl.width ?? 0) + 4 + (filteredByFw ? 14 : 0) + (unencrypted || !encrypted ? 14 : 0)}
+              height={(lbl.height ?? 0) + 2}
+              rx={4}
+              fill={worst === 'error' ? '#fee2e2' : worst === 'warning' ? '#fef3c7' : '#ffffff'}
+              stroke={worst === 'error' ? SEVERITY_COLOR.error : worst === 'warning' ? SEVERITY_COLOR.warning : '#cbd5e1'}
+            />
+            <text x={4} y={12} className="edge-text">
+              {unencrypted ? '🔓 ' : !encrypted ? '❔ ' : ''}
+              {filteredByFw ? '🧱 ' : ''}
+              {lbl.text}
+            </text>
+          </g>
+        )}
+      </g>
+    );
+  });
+
+  return (
+    <div
+      ref={wrap}
+      className="canvas"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onClick={() => !drag.current?.moved && onSelect(null)}
+    >
+      <svg ref={svgRef} width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          {[...new Set([...colorsUsed, ...Object.values(CONNECTION_COLORS)])].map((c) => (
+            <marker key={c} id={`arrow-${c.slice(1)}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill={c} />
+            </marker>
+          ))}
+          <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="#d7dde6" />
+          </pattern>
+          <filter id="shadow" x="-10%" y="-10%" width="130%" height="140%">
+            <feDropShadow dx="0" dy="1.5" stdDeviation="2" floodColor="#0f172a" floodOpacity="0.12" />
+          </filter>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid)" className="bg" />
+        <g transform={`translate(${t.x},${t.y}) scale(${t.k})`} className={detail ? '' : 'lod-low'}>
+          {(layout?.children ?? []).map(renderNode)}
+          <g className="edges">{edgeEls}</g>
+        </g>
+      </svg>
+      <div className="zoom-indicator">{Math.round(t.k * 100)}%</div>
+    </div>
+  );
+});
+
+function ToggleButton({ x, y, expanded, onClick }: { x: number; y: number; expanded: boolean; onClick: (e: React.MouseEvent) => void }) {
+  return (
+    <g className="toggle" transform={`translate(${x - 10}, ${y - 10})`} onClick={onClick}>
+      <title>{expanded ? 'Collapse (double-click works too)' : 'Expand'}</title>
+      <rect width={20} height={20} rx={5} fill="#fff" stroke="#94a3b8" />
+      <text x={10} y={15} textAnchor="middle" className="toggle-text">
+        {expanded ? '−' : '+'}
+      </text>
+    </g>
+  );
+}
+
+function worstSeverity(e: EdgeInfo, sev: Map<string, { error: number; warning: number; info: number }>): Severity | undefined {
+  let worst: Severity | undefined;
+  for (const c of e.connections) {
+    const s = sev.get(c.id);
+    if (!s) continue;
+    if (s.error) return 'error';
+    if (s.warning) worst = 'warning';
+  }
+  return worst;
+}
+
