@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { analyzeFiles } from '../src/model/check';
 import { findYamlFiles, loadLandscape } from '../src/model/load';
 import { cidrContains, parsePorts, portsCover } from '../src/model/net';
+import { requiredFlows, serverView, systemView } from '../src/model/views';
 import type { FirewallRuleSpec, LandscapeFile } from '../src/model/types';
 
 const base: LandscapeFile = {
@@ -203,6 +204,63 @@ describe('model integrity', () => {
   it('inherits zones from parents', () => {
     const a = run({ elements: [{ id: 'k8s', zone: 'app', children: [{ id: 'pod' }] }] });
     expect(a.landscape.elements.find((e) => e.id === 'pod')?.zone).toBe('app');
+  });
+});
+
+describe('systems', () => {
+  const sys: Partial<LandscapeFile> = {
+    systems: [{ id: 'tms' }, { id: 'wms' }, { id: 'api' }],
+    elements: [
+      { id: 'tms-app', zone: 'app', systems: ['tms'], children: [{ id: 'tms-worker' }] },
+      { id: 'printer', kind: 'printer', zone: 'app', systems: ['tms', 'wms'] },
+    ],
+  };
+  it('lets one element belong to several systems and inherits membership', () => {
+    const a = run(sys);
+    expect(a.landscape.elements.find((e) => e.id === 'printer')?.systems).toEqual(['tms', 'wms']);
+    expect(a.landscape.elements.find((e) => e.id === 'tms-worker')?.systems).toEqual(['tms']);
+    expect(a.landscape.systems.find((s) => s.id === 'tms')?.members).toEqual(expect.arrayContaining(['tms-app', 'tms-worker', 'printer']));
+  });
+  it('keeps system ids apart from element ids', () => {
+    expect(codes(run(sys))).not.toContain('duplicate-id'); // system "api" vs element "api"
+  });
+  it('reports unknown systems', () => {
+    expect(codes(run({ elements: [{ id: 'x', zone: 'app', systems: ['nope'] }] }))).toContain('unknown-ref');
+  });
+  it('groups shared elements into a combined system box', () => {
+    const v = systemView(run(sys));
+    const shared = v.landscape.zones.find((z) => z.display?.systems.length === 2);
+    expect(shared?.display?.systems).toEqual(['tms', 'wms']);
+    expect(v.landscape.elements.find((e) => e.id === 'printer')?.zone).toBe(shared?.id);
+  });
+});
+
+describe('server view', () => {
+  const extra: Partial<LandscapeFile> = {
+    elements: [
+      { id: 'vm-a', kind: 'vm', zone: 'app', ip: '10.0.2.5', children: [{ id: 'svc1' }, { id: 'svc2' }] },
+      { id: 'vm-b', kind: 'vm', zone: 'data', ip: '10.0.3.20', children: [{ id: 'store', interfaces: [{ id: 'pg', port: 5432 }] }] },
+    ],
+    connections: [
+      { from: 'svc1', to: 'store', encrypted: true },
+      { from: 'svc2', to: 'store', encrypted: true },
+    ],
+  };
+  it('rolls component connections up to one server flow and finds the missing rule', () => {
+    const { flows } = requiredFlows(run(extra));
+    const f = flows.find((x) => x.from === 'vm-a' && x.to === 'vm-b');
+    expect(f?.via).toHaveLength(2);
+    expect(f?.status).toBe('missing');
+    expect(f?.sources).toEqual(['10.0.2.5']);
+  });
+  it('marks the flow allowed once a rule exists', () => {
+    const { flows } = requiredFlows(run(extra, [...rules, { id: 'r4', from: 'vm-a', to: 'vm-b', ports: 5432 }]));
+    expect(flows.find((x) => x.from === 'vm-a' && x.to === 'vm-b')?.status).toBe('allowed');
+  });
+  it('shows hosted components on servers', () => {
+    const v = serverView(run(extra));
+    expect(v.view?.hosted?.['vm-a']?.map((h) => h.id)).toEqual(['svc1', 'svc2']);
+    expect(v.landscape.elements.some((e) => e.id === 'svc1')).toBe(false);
   });
 });
 

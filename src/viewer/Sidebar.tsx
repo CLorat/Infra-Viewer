@@ -14,11 +14,50 @@ interface Props {
   findingsByRef: Map<string, Finding[]>;
   onFocus(id: string): void;
   onFocusAspect(id: string): void;
+  onFocusSystem(id: string): void;
+  /** The model as written (the current view may be derived from it). */
+  base: Analysis;
   onClose(): void;
 }
 
-export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus, onFocusAspect, onClose }: Props) {
+export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus, onFocusAspect, onFocusSystem, base, onClose }: Props) {
   if (!selection) return null;
+  const baseEl = new Map(base.landscape.elements.map((e) => [e.id, e]));
+  const baseConn = new Map(base.landscape.connections.map((c) => [c.id, c]));
+  const systems = new Map(base.landscape.systems.map((s) => [s.id, s]));
+  const SystemChips = ({ ids }: { ids: string[] }) => (
+    <>
+      {ids.map((sid) => {
+        const s = systems.get(sid);
+        if (!s) return null;
+        return (
+          <button key={sid} className="pill system-pill" style={{ borderColor: s.color, color: s.color }} onClick={() => onFocusSystem(sid)} title="Highlight this system">
+            <HtmlIcon name={s.icon} fallback="layout-grid" size={11} color={s.color} /> {s.name}
+          </button>
+        );
+      })}
+    </>
+  );
+  const Via = ({ c }: { c: Connection }) => {
+    const via = (c.meta?.via as string[] | undefined) ?? [];
+    if (!via.length) return null;
+    return (
+      <div className="via small">
+        <div className="muted">needed by {via.length} component connection{via.length > 1 ? 's' : ''}:</div>
+        {via.map((v) => {
+          const x = baseConn.get(v);
+          if (!x) return null;
+          return (
+            <div key={v}>
+              {baseEl.get(x.from)?.name ?? x.from} → {baseEl.get(x.to)?.name ?? x.to}
+              {x.toInterface ? <span className="muted">:{x.toInterface}</span> : null}
+              {x.aspect ? <span className="muted"> ({x.aspect})</span> : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
   const Link = ({ id }: { id: string }) => (
     <button className="link" onClick={() => onFocus(id)}>
       {ix.el.get(id)?.name ?? ix.zone.get(id)?.name ?? id}
@@ -37,14 +76,43 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
         </h2>
         <p className="muted">{e.connections.length} connection(s)</p>
         {e.connections.map((c) => (
-          <ConnectionCard key={c.id} c={c} analysis={analysis} rules={rules} findings={findingsByRef.get(c.id) ?? []} Link={Link} />
+          <div key={c.id}>
+            <ConnectionCard c={c} analysis={analysis} rules={rules} findings={findingsByRef.get(c.id) ?? []} Link={Link} />
+            <Via c={c} />
+          </div>
         ))}
       </>
     );
   } else {
     const z = ix.zone.get(selection.id);
     const el = ix.el.get(selection.id);
-    if (z) {
+    if (z && z.display) {
+      const members = analysis.landscape.elements.filter((e) => e.zone === z.id);
+      body = (
+        <>
+          <h2>{z.name}</h2>
+          <p className="muted small">{z.display.subtitle}</p>
+          <div className="pills">
+            <SystemChips ids={z.display.systems} />
+          </div>
+          {z.display.systems.map((sid) => {
+            const s = systems.get(sid);
+            return s?.description ? (
+              <p key={sid}>
+                <b>{s.name}:</b> {s.description}
+              </p>
+            ) : null;
+          })}
+          <h3>Parts ({members.length})</h3>
+          {members.map((m) => (
+            <div key={m.id} className="aspect-line">
+              <HtmlIcon name={m.icon} fallback={KIND_ICON[m.kind]} size={12} color={KIND_COLOR[m.kind] ?? '#475569'} tile /> <Link id={m.id} />{' '}
+              <span className="muted small">{m.tech ?? m.kind}</span>
+            </div>
+          ))}
+        </>
+      );
+    } else if (z) {
       const st = TRUST_STYLE[z.trust];
       const inZone = (id: string) => ix.zoneChain(ix.el.get(id)?.zone).includes(z.id);
       const ingress = analysis.landscape.firewall.filter((r) => r.to.some((t) => t === z.id || (ix.el.has(t) && inZone(t)) || t === 'any'));
@@ -116,6 +184,24 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
               </span>
             ))}
           </div>
+          {el.systems.length > 0 && (
+            <div className="pills" style={{ marginTop: 6 }}>
+              <span className="muted small">part of</span> <SystemChips ids={el.systems} />
+            </div>
+          )}
+          {analysis.view?.hosted?.[el.id] && (
+            <>
+              <h3>Runs ({analysis.view.hosted[el.id].length})</h3>
+              {analysis.view.hosted[el.id].map((h) => (
+                <div key={h.id} className="aspect-line">
+                  <HtmlIcon fallback={KIND_ICON[h.kind]} size={11} color={KIND_COLOR[h.kind] ?? '#475569'} tile /> {h.name}{' '}
+                  {h.systems.map((sid) => (
+                    <span key={sid} className="dot" style={{ background: systems.get(sid)?.color }} title={systems.get(sid)?.name} />
+                  ))}
+                </div>
+              ))}
+            </>
+          )}
           {el.description && <p>{el.description}</p>}
           <dl>
             <dt>id</dt>

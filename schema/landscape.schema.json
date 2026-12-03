@@ -44,6 +44,12 @@
       "items": {
         "$ref": "#/definitions/aspect"
       }
+    },
+    "systems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/system"
+      }
     }
   },
   "definitions": {
@@ -82,7 +88,7 @@
       ]
     },
     "endpoints": {
-      "description": "zone id | element id | CIDR | \"any\" \u2013 or a list of those",
+      "description": "zone id | element id | CIDR | \"any\" – or a list of those",
       "oneOf": [
         {
           "type": "string"
@@ -120,7 +126,7 @@
         "internal",
         "private"
       ],
-      "description": "public: internet \u00b7 partner: partner zones and better \u00b7 internal: own zones \u00b7 private: same zone only"
+      "description": "public: internet · partner: partner zones and better · internal: own zones · private: same zone only"
     },
     "kind": {
       "enum": [
@@ -152,7 +158,10 @@
         "proxy",
         "router",
         "switch",
-        "vpn"
+        "vpn",
+        "printer",
+        "scanner",
+        "device"
       ]
     },
     "connectionType": {
@@ -438,6 +447,13 @@
             "type": "string"
           },
           "description": "Opt in to aspects (\"soc-logging\") or out of them (\"!soc-logging\")"
+        },
+        "systems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Systems (business purposes) this element belongs to; inherited by its children. A shared device may list several."
         }
       }
     },
@@ -578,6 +594,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "systems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "members of these systems"
         }
       }
     },
@@ -634,6 +657,45 @@
         },
         "severity": {
           "$ref": "#/definitions/severity"
+        }
+      }
+    },
+    "system": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "icon": {
+          "$ref": "#/definitions/icon"
+        },
+        "color": {
+          "type": "string"
+        },
+        "criticality": {
+          "type": "string"
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
         }
       }
     }

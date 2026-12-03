@@ -15,6 +15,7 @@ elements:
       - id: ns-shop
         name: namespace shop
         kind: namespace
+        systems: [webshop]          # inherited by everything in the namespace
         children:
           - id: storefront
             name: Storefront
@@ -94,6 +95,7 @@ elements:
         children:
           - id: admin-ui
             name: Backoffice UI
+            systems: [webshop]
             kind: webapp
             tech: React
             owner: team-shop
@@ -119,6 +121,7 @@ elements:
     ip: 10.0.120.50
     tags: [windows]
     aspects: [edr]           # opt in explicitly (EDR selector only covers infrastructure kinds)
+    systems: [erp]
     interfaces:
       - { id: api, port: 443, app: https, exposure: internal }
     connections:

@@ -19,6 +19,7 @@ elements:
   - id: fs-01
     name: File Server
     kind: fileshare
+    systems: [erp]
     zone: infra
     parent: esx-02
     tech: Windows Server 2022, DFS

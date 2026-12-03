@@ -21,6 +21,7 @@ export interface Emphasis {
 export interface CanvasHandle {
   fit(): void;
   focus(id: string): void;
+  focusMany(ids: string[]): void;
   zoom(f: number): void;
   svg(): SVGSVGElement | null;
 }
@@ -35,6 +36,8 @@ interface Props {
   emphasis: Emphasis;
   severityByRef: Map<string, { error: number; warning: number; info: number }>;
   badges: Map<string, AspectBadge[]>;
+  /** Changing this re-fits the view (e.g. when switching between views). */
+  fitKey?: string;
   onSelect(sel: Selection): void;
   onToggle(id: string): void;
 }
@@ -52,6 +55,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
   const boxes = useMemo(() => (layout ? absoluteBoxes(layout) : new Map()), [layout]);
   const edgeById = useMemo(() => new Map(edges.map((e) => [e.id, e])), [edges]);
   const exposed = analysis.exposed;
+  const systemsById = useMemo(() => new Map(analysis.landscape.systems.map((s) => [s.id, s])), [analysis]);
 
   const fit = useCallback(() => {
     if (!layout || !wrap.current) return;
@@ -74,6 +78,24 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     [boxes],
   );
 
+  /** Zoom to the bounding box of several nodes, keeping clear of the left panels. */
+  const focusMany = useCallback(
+    (ids: string[]) => {
+      const bs = ids.map((i) => boxes.get(i)).filter((b): b is NonNullable<typeof b> => !!b);
+      if (!bs.length || !wrap.current) return;
+      const x0 = Math.min(...bs.map((b) => b.x));
+      const y0 = Math.min(...bs.map((b) => b.y));
+      const x1 = Math.max(...bs.map((b) => b.x + b.w));
+      const y1 = Math.max(...bs.map((b) => b.y + b.h));
+      const left = wrap.current.clientWidth > 1100 ? 350 : 0;
+      const W = wrap.current.clientWidth - left;
+      const H = wrap.current.clientHeight;
+      const k = clamp(Math.min(W / (x1 - x0 + 120), H / (y1 - y0 + 120), 1.4), 0.1, 2);
+      setT({ k, x: left + W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k });
+    },
+    [boxes],
+  );
+
   const zoomBy = useCallback((f: number, cx?: number, cy?: number) => {
     const el = wrap.current;
     if (!el) return;
@@ -84,16 +106,17 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     setT({ k: k2, x: mx - ((mx - x) * k2) / k, y: my - ((my - y) * k2) / k });
   }, []);
 
-  useImperativeHandle(ref, () => ({ fit, focus, zoom: (f) => zoomBy(f), svg: () => svgRef.current }), [fit, focus, zoomBy]);
+  useImperativeHandle(ref, () => ({ fit, focus, focusMany, zoom: (f) => zoomBy(f), svg: () => svgRef.current }), [fit, focus, focusMany, zoomBy]);
 
   // fit once on first layout
-  const fitted = useRef(false);
+  const fitted = useRef<string | null>(null);
   useEffect(() => {
-    if (layout && !fitted.current) {
-      fitted.current = true;
+    const key = props.fitKey ?? '';
+    if (layout && fitted.current !== key) {
+      fitted.current = key;
       fit();
     }
-  }, [layout, fit]);
+  }, [layout, fit, props.fitKey]);
 
   useEffect(() => {
     const el = wrap.current;
@@ -168,11 +191,13 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
 
     if (info.kind === 'zone') {
       const z = info.zone!;
-      const st = TRUST_STYLE[z.trust];
+      const st = z.display ? { stroke: z.display.color, fill: z.display.color + '0f', label: z.display.subtitle } : TRUST_STYLE[z.trust];
+      const dash = z.display ? undefined : '8 5';
       if (expanded) {
         return (
           <g key={n.id} {...common} className={`${common.className} zone`}>
-            <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 1.5} strokeDasharray="8 5" />
+            <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : z.display ? 2 : 1.5} strokeDasharray={dash} />
+            {z.display && z.display.systems.length > 1 && <SystemStripes systems={z.display.systems} systemsById={systemsById} w={w} />}
             <g className="zone-header">
               <SvgIcon name={z.icon} fallback={TRUST_ICON[z.trust]} x={14} y={10} size={18} color={st.stroke} />
               <text x={38} y={24} className="zone-title" fill={st.stroke}>
@@ -192,7 +217,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       }
       return (
         <g key={n.id} {...common}>
-          <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 2} strokeDasharray="8 5" />
+          <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 2} strokeDasharray={dash} />
           <SvgIcon name={z.icon} fallback={TRUST_ICON[z.trust]} x={14} y={14} size={18} color={st.stroke} />
           <text x={38} y={28} className="zone-title" fill={st.stroke}>
             {z.name}
@@ -406,6 +431,18 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     </div>
   );
 });
+
+/** Coloured top stripe for boxes shared by several systems. */
+function SystemStripes({ systems, systemsById, w }: { systems: string[]; systemsById: Map<string, { color: string }>; w: number }) {
+  const seg = (w - 28) / systems.length;
+  return (
+    <g>
+      {systems.map((s, i) => (
+        <rect key={s} x={14 + i * seg} y={-3} width={seg} height={6} rx={3} fill={systemsById.get(s)?.color ?? '#94a3b8'} />
+      ))}
+    </g>
+  );
+}
 
 function ToggleButton({ x, y, expanded, onClick }: { x: number; y: number; expanded: boolean; onClick: (e: React.MouseEvent) => void }) {
   return (

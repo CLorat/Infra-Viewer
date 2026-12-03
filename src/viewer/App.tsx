@@ -2,6 +2,8 @@ import type { ElkNode } from 'elkjs/lib/elk-api';
 import initial from 'virtual:landscape';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Index } from '../model/check';
+import { formatPorts } from '../model/net';
+import { flowsCsv, serverView, systemView } from '../model/views';
 import type { Analysis, ConnectionType, Finding, Severity } from '../model/types';
 import { Canvas, type CanvasHandle, type Emphasis, type Selection } from './Canvas';
 import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT } from './graph';
@@ -10,10 +12,19 @@ import { FindingList, Sidebar } from './Sidebar';
 import { CONNECTION_COLORS, CONNECTION_DASH, CONNECTION_LABEL, EXPOSURE_STYLE, KIND_COLOR, SEVERITY_COLOR, SEVERITY_ICON, TRUST_STYLE } from './theme';
 
 type Mode = 'all' | 'exposure';
+type ViewMode = 'network' | 'systems' | 'servers';
+type FlowFilter = 'all' | 'missing' | 'allowed';
 const ALL_TYPES = Object.keys(CONNECTION_LABEL) as ConnectionType[];
 
 export function App() {
-  const [analysis, setAnalysis] = useState<Analysis>(initial);
+  const [base, setBase] = useState<Analysis>(initial);
+  const [viewMode, setViewMode] = useState<ViewMode>('network');
+  /** The analysis as seen by the current view (network = as modelled, systems / servers = derived). */
+  const analysis = useMemo(() => (viewMode === 'systems' ? systemView(base) : viewMode === 'servers' ? serverView(base) : base), [base, viewMode]);
+  const [systemFocus, setSystemFocus] = useState<string | null>(null);
+  const [bottom, setBottom] = useState<'checks' | 'flows' | null>('checks');
+  const [flowFilter, setFlowFilter] = useState<FlowFilter>('all');
+  const [showSystems, setShowSystems] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [types, setTypes] = useState<Set<ConnectionType>>(new Set(ALL_TYPES));
   const [direction, setDirection] = useState<'RIGHT' | 'DOWN'>('RIGHT');
@@ -21,7 +32,6 @@ export function App() {
   const [mode, setMode] = useState<Mode>('all');
   const [query, setQuery] = useState('');
   const [elk, setElk] = useState<ElkNode | null>(null);
-  const [showFindings, setShowFindings] = useState(true);
   const [sevFilter, setSevFilter] = useState<Set<Severity>>(new Set(['error', 'warning']));
   const [showLegend, setShowLegend] = useState(false);
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
@@ -33,7 +43,7 @@ export function App() {
   // live reload when YAML files change (vite dev server)
   useEffect(() => {
     if (!import.meta.hot) return;
-    const h = (data: Analysis) => setAnalysis(data);
+    const h = (data: Analysis) => setBase(data);
     import.meta.hot.on('landscape:update', h);
     return () => import.meta.hot?.off?.('landscape:update', h);
   }, []);
@@ -43,7 +53,30 @@ export function App() {
   const view = useMemo(() => ({ collapsed, types, direction, aspects: aspectsOn }), [collapsed, types, direction, aspectsOn]);
   const badges = useMemo(() => aspectBadges(analysis), [analysis]);
   const aspects = analysis.landscape.aspects ?? [];
+  const switchView = (v: ViewMode) => {
+    setViewMode(v);
+    setCollapsed(new Set());
+    setSelection(null);
+    setAspectFocus(null);
+    // each view opens the panels that matter for it
+    setShowSystems(v === 'systems');
+    setShowAspects(v === 'network');
+    if (v === 'servers') setBottom('flows');
+    else if (bottom === 'flows') setBottom('checks');
+  };
+  const focusSystem = (id: string | null) => {
+    setSystemFocus(id);
+    setAspectFocus(null);
+    setSelection(null);
+    const sys = id ? analysis.landscape.systems.find((x) => x.id === id) : null;
+    if (sys) {
+      // the system's own box(es) in the systems view, else its members wherever they run
+      const groups = analysis.landscape.zones.filter((z) => z.display?.systems.includes(sys.id)).map((z) => z.id);
+      canvas.current?.focusMany(groups.length ? groups : sys.members);
+    }
+  };
   const focusAspect = (id: string | null) => {
+    setSystemFocus(null);
     setAspectFocus(id);
     setSelection(null);
     if (id) setAspectsOn((prev) => new Set([...prev, id]));
@@ -101,8 +134,16 @@ export function App() {
       const hits = analysis.landscape.elements
         .filter((e) => [e.id, e.name, e.tech, e.owner, ...e.tags, ...e.ips].some((v) => v?.toLowerCase().includes(q)))
         .map((e) => rep(e.id));
+      const sysHits = analysis.landscape.systems.filter((s) => s.name.toLowerCase().includes(q) || s.id.includes(q)).flatMap((s) => s.members).filter((x) => tree.has(x)).map(rep);
+      hits.push(...sysHits);
       const zones = analysis.landscape.zones.filter((z) => [z.id, z.name, ...z.cidrs, z.vlan ? `vlan ${z.vlan}` : ''].some((v) => v.toLowerCase().includes(q))).map((z) => z.id);
       return { nodes: withAncestors([...hits, ...zones]), edges: new Set(), hot: new Set(hits) };
+    }
+    const sf = analysis.landscape.systems.find((x) => x.id === systemFocus);
+    if (sf && !selection) {
+      const ids = sf.members.filter((x) => tree.has(x)).map(rep);
+      const es = edges.filter((e) => e.connections.some((c) => ids.includes(rep(c.from)) || ids.includes(rep(c.to))));
+      return { nodes: withAncestors([...ids, ...es.flatMap((e) => [e.source, e.target])]), edges: new Set(es.map((e) => e.id)), hot: new Set(ids) };
     }
     const fa = aspects.find((x) => x.id === aspectFocus);
     if (fa && !selection) {
@@ -155,7 +196,7 @@ export function App() {
       };
     }
     return {};
-  }, [query, selection, mode, analysis, tree, collapsed, edges, edgeMap, ix, types, aspects, aspectFocus, aspectsOn]);
+  }, [query, selection, mode, analysis, tree, collapsed, edges, edgeMap, ix, types, aspects, aspectFocus, aspectsOn, systemFocus]);
 
   // ----------------------------------------------------------- actions
   const toggle = useCallback((id: string) => {
@@ -259,21 +300,31 @@ export function App() {
           </span>
         </div>
         <input className="search" placeholder="Search name, tag, tech, IP…  (/)" value={query} onChange={(e) => setQuery(e.target.value)} id="search" />
-        <div className="group">
-          <button className={mode === 'all' ? 'active' : ''} onClick={() => setMode('all')}>
-            Landscape
+        <div className="group views">
+          <button className={viewMode === 'network' ? 'active' : ''} onClick={() => switchView('network')} title="Where everything runs: zones / VLANs, hosts, components">
+            <HtmlIcon name="network" size={14} /> Network
           </button>
-          <button className={mode === 'exposure' ? 'active danger' : ''} onClick={() => setMode('exposure')} title="Highlight what is reachable from the internet and what those elements talk to">
+          <button className={viewMode === 'systems' ? 'active' : ''} onClick={() => switchView('systems')} title="Logical: systems and their components, shared parts in their own box">
+            <HtmlIcon name="layout-grid" size={14} /> Systems
+          </button>
+          <button className={viewMode === 'servers' ? 'active' : ''} onClick={() => switchView('servers')} title="Server-to-server traffic and the firewall rules it needs">
+            <HtmlIcon name="server" size={14} /> Servers
+          </button>
+        </div>
+        <div className="group">
+          <button className={mode === 'exposure' ? 'active danger' : ''} onClick={() => setMode((m) => (m === 'exposure' ? 'all' : 'exposure'))} title="Highlight what is reachable from the internet and what those elements talk to">
             🌐 Attack surface
           </button>
         </div>
         <div className="group" title="Level of detail">
-          <button onClick={() => setLevel('zones')} title="Only zones – shows zone-to-zone traffic">
-            Zones
+          <button onClick={() => setLevel('zones')} title={viewMode === 'systems' ? 'Only systems – shows system-to-system traffic' : 'Only zones – shows zone-to-zone traffic'}>
+            {viewMode === 'systems' ? 'Boxes' : 'Zones'}
           </button>
-          <button onClick={() => setLevel('systems')} title="Collapse hosts, clusters and systems">
-            Systems
-          </button>
+          {viewMode === 'network' && (
+            <button onClick={() => setLevel('systems')} title="Collapse hosts, clusters and namespaces">
+              Hosts
+            </button>
+          )}
           <button onClick={() => setLevel('all')} title="Expand everything">
             All
           </button>
@@ -294,6 +345,11 @@ export function App() {
           <button onClick={() => setShowLegend((s) => !s)} className={showLegend ? 'active' : ''}>
             Legend
           </button>
+          {analysis.landscape.systems.length > 0 && (
+            <button onClick={() => setShowSystems((s) => !s)} className={showSystems ? 'active' : ''}>
+              Systems
+            </button>
+          )}
           {aspects.length > 0 && (
             <button onClick={() => setShowAspects((s) => !s)} className={showAspects ? 'active' : ''} title="SOC, AD, monitoring, backup … – concerns that touch many systems">
               Cross-cutting
@@ -303,7 +359,12 @@ export function App() {
             ⤓ SVG
           </button>
         </div>
-        <button className={`counts ${counts.error ? 'has-errors' : ''}`} onClick={() => setShowFindings((s) => !s)}>
+        {viewMode === 'servers' && (
+          <button className={`flows-btn ${bottom === 'flows' ? 'active' : ''}`} onClick={() => setBottom((b) => (b === 'flows' ? null : 'flows'))}>
+            <HtmlIcon name="brick-wall" size={14} /> Needed rules
+          </button>
+        )}
+        <button className={`counts ${counts.error ? 'has-errors' : ''}`} onClick={() => setBottom((b) => (b === 'checks' ? null : 'checks'))}>
           <span style={{ color: SEVERITY_COLOR.error }}>
             {SEVERITY_ICON.error} {counts.error}
           </span>
@@ -328,11 +389,44 @@ export function App() {
           emphasis={emphasis}
           severityByRef={severityByRef}
           badges={badges}
+          fitKey={viewMode}
           onSelect={setSelection}
           onToggle={toggle}
         />
 
         <div className="left-panels">
+        {showSystems && analysis.landscape.systems.length > 0 && (
+          <div className="panel aspects">
+            <div className="panel-head">
+              <h4>Systems</h4>
+              {systemFocus && (
+                <button className="link small" onClick={() => focusSystem(null)}>
+                  clear focus
+                </button>
+              )}
+              <button className="close" onClick={() => setShowSystems(false)}>
+                ✕
+              </button>
+            </div>
+            {base.landscape.systems.map((s) => {
+              const shared = base.landscape.elements.filter((e) => e.systems.includes(s.id) && e.systems.length > 1).length;
+              return (
+                <div key={s.id} className={`aspect-row${systemFocus === s.id ? ' focused' : ''}`}>
+                  <button className="aspect-name" onClick={() => focusSystem(systemFocus === s.id ? null : s.id)} title={s.description ?? 'Highlight members'}>
+                    <HtmlIcon name={s.icon} fallback="layout-grid" size={13} color={s.color} tile />
+                    <span>
+                      {s.name}
+                      <span className="muted small">
+                        {' '}
+                        · {s.members.length} parts{shared ? ` · ${shared} shared` : ''}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {showAspects && aspects.length > 0 && (
           <div className="panel aspects">
             <div className="panel-head">
@@ -432,7 +526,23 @@ export function App() {
         )}
         </div>
 
-        {showFindings && (
+        {bottom === 'flows' && analysis.view?.flows && (
+          <FlowsPanel
+            analysis={analysis}
+            base={base}
+            filter={flowFilter}
+            setFilter={setFlowFilter}
+            onClose={() => setBottom(null)}
+            onPick={(flowId) => {
+              const e = edges.find((x) => x.connections.some((c) => c.id === flowId));
+              if (e) {
+                setSelection({ kind: 'edge', id: e.id });
+                setPendingFocus(e.target);
+              }
+            }}
+          />
+        )}
+        {bottom === 'checks' && (
           <div className="panel findings-panel">
             <div className="panel-head">
               <h4>Checks</h4>
@@ -455,7 +565,7 @@ export function App() {
                   </span>
                 </label>
               ))}
-              <button className="close" onClick={() => setShowFindings(false)}>
+              <button className="close" onClick={() => setBottom(null)}>
                 ✕
               </button>
             </div>
@@ -471,10 +581,12 @@ export function App() {
           findingsByRef={findingsByRef}
           onFocus={focusOn}
           onFocusAspect={(id) => focusAspect(id)}
+          onFocusSystem={(id) => focusSystem(id)}
+          base={base}
           onClose={() => setSelection(null)}
         />
       </main>
-      <KeyboardShortcuts onFit={() => canvas.current?.fit()} onEscape={() => (setSelection(null), setQuery(''), setAspectFocus(null))} />
+      <KeyboardShortcuts onFit={() => canvas.current?.fit()} onEscape={() => (setSelection(null), setQuery(''), setAspectFocus(null), setSystemFocus(null))} />
     </div>
   );
 }
@@ -496,4 +608,90 @@ function KeyboardShortcuts({ onFit, onEscape }: { onFit(): void; onEscape(): voi
     return () => window.removeEventListener('keydown', h);
   }, [onFit, onEscape]);
   return null;
+}
+
+function FlowsPanel({
+  analysis,
+  base,
+  filter,
+  setFilter,
+  onClose,
+  onPick,
+}: {
+  analysis: Analysis;
+  base: Analysis;
+  filter: FlowFilter;
+  setFilter(f: FlowFilter): void;
+  onClose(): void;
+  onPick(flowId: string): void;
+}) {
+  const all = (analysis.view?.flows ?? []).filter((f) => f.filtered);
+  const flows = all.filter((f) => (filter === 'all' ? true : filter === 'missing' ? f.status !== 'allowed' : f.status === 'allowed'));
+  const missing = all.filter((f) => f.status !== 'allowed').length;
+  const name = (id: string) => base.landscape.elements.find((e) => e.id === id)?.name ?? id;
+  const download = () => {
+    const blob = new Blob([flowsCsv(base, flows)], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'firewall-flows.csv';
+    a.click();
+  };
+  return (
+    <div className="panel findings-panel flows-panel">
+      <div className="panel-head">
+        <h4>Needed firewall rules</h4>
+        <span className="small muted">
+          {all.length} server flows cross a firewall · <span className={missing ? 'danger-text' : 'ok-text'}>{missing} not allowed</span>
+        </span>
+        <select value={filter} onChange={(e) => setFilter(e.target.value as FlowFilter)} className="small">
+          <option value="all">all</option>
+          <option value="missing">missing / denied</option>
+          <option value="allowed">allowed</option>
+        </select>
+        <button className="small" onClick={download} title="Export as CSV, e.g. for a firewall change request">
+          ⤓ CSV
+        </button>
+        <button className="close" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <table className="tbl small flows">
+        <thead>
+          <tr>
+            <th></th>
+            <th>Source</th>
+            <th>Destination</th>
+            <th>Port</th>
+            <th>Rule</th>
+            <th>Needed by</th>
+          </tr>
+        </thead>
+        <tbody>
+          {flows.map((f) => (
+            <tr key={f.id} onClick={() => onPick(f.id)} className="clickable">
+              <td title={f.status}>{f.status === 'allowed' ? <span className="ok-text">✔</span> : <span className="danger-text">✖</span>}</td>
+              <td>
+                <b>{name(f.from)}</b>
+                <div className="muted">{f.sources.join(' ')}</div>
+              </td>
+              <td>
+                <b>{name(f.to)}</b>
+                <div className="muted">{f.destinations.join(' ')}</div>
+              </td>
+              <td>
+                <code>
+                  {f.protocol}/{formatPorts(f.ports)}
+                </code>
+                <div className="muted">{f.apps.join('/')}</div>
+              </td>
+              <td>{f.rules.length ? f.rules.map((r) => <code key={r}>{r} </code>) : <span className="danger-text">missing</span>}</td>
+              <td className="muted" title={f.via.join('\n')}>
+                {f.via.length} conn.
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }

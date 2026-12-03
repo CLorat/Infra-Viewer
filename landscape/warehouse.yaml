@@ -1,0 +1,115 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Logistics: TMS, legacy and new WMS, crossdock – and the devices in the warehouse
+# that are shared between several of these systems.
+
+zones:
+  - id: wh
+    name: Warehouse Site Hamburg
+    icon: warehouse
+    trust: medium
+    cidrs: [10.40.0.0/16]
+    zones:
+      - { id: wh-devices, name: Scanners & Printers, vlan: 410, trust: low, cidrs: [10.40.10.0/24] }
+
+elements:
+  # --- applications in the datacenter -------------------------------------
+  - id: tms-app
+    name: TMS
+    kind: service
+    zone: app
+    parent: esx-01
+    tech: TMS on Windows Server 2019 (VM)
+    ip: 10.0.120.60
+    tags: [windows]
+    aspects: [edr]
+    systems: [tms]
+    interfaces:
+      - { id: https, port: 443, app: https, exposure: internal }
+    connections:
+      - { to: label-printers:raw, type: data, encrypted: false, description: shipping labels (ZPL) }
+      - { to: sftp-gw:sftp, type: data, encrypted: true, auth: ssh-key, description: shipment notices for the carrier }
+      - { to: erp:api, type: sync, encrypted: true, description: freight costs }
+
+  - id: wms-legacy
+    name: WMS (legacy)
+    kind: service
+    zone: app
+    parent: esx-02
+    tech: Legacy WMS, Windows Server 2012 R2 (VM)
+    ip: 10.0.120.70
+    tags: [windows, legacy]
+    aspects: [edr]
+    systems: [wms-legacy]
+    interfaces:
+      - { id: telnet, port: 23, app: telnet, exposure: internal, description: VT100 sessions for handheld scanners }
+    connections:
+      - { to: erp:api, type: sync, encrypted: true, description: stock bookings }
+
+  - id: ns-wms
+    name: namespace wms
+    kind: namespace
+    parent: k8s-prod
+    children:
+      - id: wms-api
+        name: WMS API
+        kind: service
+        tech: Go
+        owner: team-logistics
+        systems: [wms-new]
+        interfaces:
+          - { id: https, port: 9443, app: https, exposure: internal }
+        connections:
+          - { to: wms-db:postgres, type: sync, encrypted: true, auth: password }
+          - { to: rabbitmq:amqps, type: async, encrypted: true, auth: mtls, description: consumes OrderPlaced from the webshop }
+          - { to: label-printers:raw, type: data, encrypted: false, description: pallet labels (ZPL) }
+          - { to: erp:api, type: sync, encrypted: true, description: stock bookings }
+      - id: crossdock-planner
+        name: Crossdock Planner
+        kind: webapp
+        tech: Kotlin
+        owner: team-logistics
+        systems: [crossdock]
+        interfaces:
+          - { id: https, port: 9444, app: https, exposure: internal }
+        connections:
+          - { to: wms-api:https, type: sync, encrypted: true, auth: jwt }
+          - { to: tms-app:https, type: sync, encrypted: true, description: book outbound tours }
+
+  - id: wms-db
+    name: WMS DB
+    kind: database
+    parent: pg-01                # second Postgres instance on the same physical server
+    tech: PostgreSQL 16
+    systems: [wms-new]
+    interfaces:
+      - { id: postgres, port: 5433, app: postgres, exposure: internal }
+
+  # --- devices on site – shared by several systems -------------------------
+  - id: fw-site-hh
+    name: Site Firewall Hamburg
+    kind: firewall
+    zone: wh
+    tech: FortiGate 100F
+    ip: 10.40.0.1
+
+  - id: label-printers
+    name: Label printers (Zebra ×12)
+    kind: printer
+    zone: wh-devices
+    ip: 10.40.10.16/28
+    systems: [tms, wms-new]      # used by both TMS and the new WMS
+    interfaces:
+      - { id: raw, port: 9100, app: raw-print, exposure: internal }
+
+  - id: hand-scanners
+    name: Handheld scanners (×40)
+    kind: scanner
+    zone: wh-devices
+    ip: 10.40.10.64/26
+    tech: Android, Zebra TC52
+    systems: [crossdock, wms-legacy, wms-new]   # one device, three systems
+    connections:
+      - { to: wms-legacy:telnet, type: sync, encrypted: false, description: terminal emulation (legacy picking) }
+      - { to: wms-api:https, type: sync, encrypted: true, auth: oidc, description: new picking app }
+      - { to: crossdock-planner:https, type: sync, encrypted: true, auth: oidc, description: dock door scans }

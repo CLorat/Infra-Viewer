@@ -18,11 +18,12 @@ firewall:
   - { id: c-102, device: fw-core, from: reverse-proxy, to: dc-01, protocol: udp, ports: 53 }
   - { id: c-110, device: fw-core, from: app, to: web-proxy, ports: 3128 }
   - { id: c-111, device: fw-core, from: erp, to: mail-relay, ports: 25 }
-  - { id: c-120, device: fw-core, from: order-worker, to: sftp-gw, ports: 22 }
+  - { id: c-120, device: fw-core, from: [order-worker, tms-app], to: sftp-gw, ports: 22 }
 
   # --- fw-core: App ↔ DB / Infra -------------------------------------------
   - { id: c-200, device: fw-core, from: app, to: orders-db, ports: 5432 }
-  - { id: c-201, device: fw-core, from: [checkout-api, order-worker], to: rabbitmq, ports: 5671 }
+  - { id: c-201, device: fw-core, from: [checkout-api, order-worker, wms-api], to: rabbitmq, ports: 5671 }
+  - { id: c-205, device: fw-core, from: wms-api, to: wms-db, ports: 5433 }
   - { id: c-202, device: fw-core, from: storefront, to: redis, ports: 6379 }
   - { id: c-203, device: fw-core, from: orders-db, to: orders-db-replica, ports: 5432, comment: Patroni replication }
   - { id: c-204, device: fw-core, from: orders-db, to: backup-nas, ports: 2049 }
@@ -44,5 +45,10 @@ firewall:
   - { id: c-600, device: fw-core, from: dc, to: siem, ports: 6514, comment: log forwarding }
   - { id: c-601, device: fw-core, from: office, to: siem, ports: 443, comment: SOC analysts }
   - { id: p-300, device: fw-perimeter, from: dc, to: edr-cloud, ports: 443, comment: EDR agents → vendor cloud }
-  - { id: c-610, device: fw-core, from: [erp, veeam], to: dc-01, ports: 88, comment: Kerberos for domain members }
+  - { id: c-610, device: fw-core, from: [erp, veeam, tms-app, wms-legacy], to: dc-01, ports: 88, comment: Kerberos for domain members }
   - { id: c-620, device: fw-core, from: prometheus, to: dc, ports: 9100, comment: node exporter scraping }
+
+  # --- Warehouse site Hamburg (site firewall) ------------------------------
+  - { id: h-100, device: fw-site-hh, from: wh-devices, to: wms-legacy, ports: 23, comment: "legacy terminal emulation – remove after WMS migration" }
+  - { id: h-101, device: fw-site-hh, from: wh-devices, to: [wms-api, crossdock-planner], ports: [9443, 9444] }
+  - { id: h-110, device: fw-site-hh, from: [tms-app, wms-api], to: label-printers, ports: 9100 }

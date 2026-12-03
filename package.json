@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "check": "tsx src/cli/check.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "rules": "tsx src/cli/rules.ts"
   },
   "license": "MIT",
   "dependencies": {

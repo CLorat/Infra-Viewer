@@ -13,6 +13,7 @@ elements:
       - id: orders-db
         name: Orders DB (primary)
         kind: database
+        systems: [webshop]
         tech: PostgreSQL 16 / Patroni
         owner: team-checkout
         ip: 10.0.130.10
@@ -44,6 +45,7 @@ elements:
       - id: orders-db-replica
         name: Orders DB (replica)
         kind: database
+        systems: [webshop]
         tech: PostgreSQL 16 / Patroni
         ip: 10.0.130.12
         interfaces:
@@ -52,6 +54,7 @@ elements:
   - id: rabbitmq
     name: Message Broker
     kind: queue
+    systems: [webshop, wms-new]   # shared event bus
     zone: db
     tech: RabbitMQ 3.13 cluster
     ip: 10.0.130.20
@@ -61,6 +64,7 @@ elements:
   - id: redis
     name: Session Cache
     kind: cache
+    systems: [webshop]
     zone: db
     tech: Redis 7 Sentinel
     ip: 10.0.130.30

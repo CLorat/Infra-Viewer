@@ -32,6 +32,9 @@ export const KIND_ICON: Record<ElementKind, string> = {
   router: 'router',
   switch: 'network',
   vpn: 'lock',
+  printer: 'printer',
+  scanner: 'scan-barcode',
+  device: 'cpu',
 };
 
 export const TRUST_ICON: Record<Trust, string> = {

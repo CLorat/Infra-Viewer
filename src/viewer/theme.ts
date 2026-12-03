@@ -77,6 +77,9 @@ export const KIND_COLOR: Partial<Record<ElementKind, string>> = {
   router: '#334155',
   switch: '#334155',
   vpn: '#9333ea',
+  printer: '#57534e',
+  scanner: '#57534e',
+  device: '#57534e',
 };
 
 export const SEVERITY_COLOR = { error: '#dc2626', warning: '#d97706', info: '#0284c7' } as const;

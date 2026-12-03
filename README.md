@@ -7,6 +7,8 @@ A **git-backed model of your infrastructure and application landscape**, with an
 * **What is exposed?** Every interface declares its intended exposure (`public`, `partner`, `internal`, `private`).
 * **Are the firewall rules right?** Rules live next to the model. `npm run check` verifies that every needed flow is allowed and that **nothing is opened more than necessary**. It runs in CI on every PR.
 * **Cross-cutting concerns.** SOC/SIEM log forwarding, EDR, AD membership, monitoring and backup are declared once as *aspects*. They generate the connections (checked against the firewall like any other) and report **coverage gaps**.
+* **Systems.** Business systems (Webshop, ERP, TMS, WMS …) group components *across* the network. An element can belong to several systems, e.g. a label printer used by both TMS and WMS.
+* **Three views of one model.** *Network* (where things run), *Systems* (what belongs together) and *Servers* (server-to-server traffic and **the firewall rules you actually need**).
 * **A zoomable, pannable viewer.** Collapse and expand any container (C4-style zoom levels). An attack-surface mode, check results and a details panel for every element and connection.
 
 It is similar to IcePanel or C4, but the model is plain YAML in your repo and the checks are executable.
@@ -21,6 +23,7 @@ It is similar to IcePanel or C4, but the model is plain YAML in your repo and th
 npm install
 npm run dev        # viewer on http://localhost:5173, live-reloads on every YAML change
 npm run check      # validate model + firewall/exposure checks (exit 1 on errors)
+npm run rules      # required server-to-server firewall flows (--missing, --csv)
 npm test
 npm run build      # static site in dist/ (host it on any web server, e.g. internal nginx)
 ```
@@ -110,9 +113,57 @@ The example in `landscape/` is an on-premise datacenter: a perimeter and a core 
 
 Every kind has its own icon and colour, so you can tell components apart at a glance (the legend lists those used):
 
-`person` `external` `saas` · `service` `webapp` `function` · `database` `queue` `cache` `storage` `fileshare` · `loadbalancer` `gateway` `proxy` `mail` `firewall` `router` `switch` `vpn` · `host` `vm` `cluster` `namespace` `container` `system` · `directory` (AD/LDAP/IdP) `security` (SIEM, scanner, SOC tools) `monitoring` `backup`
+`person` `external` `saas` · `service` `webapp` `function` · `database` `queue` `cache` `storage` `fileshare` · `loadbalancer` `gateway` `proxy` `mail` `firewall` `router` `switch` `vpn` · `host` `vm` `cluster` `namespace` `container` `system` · `directory` (AD/LDAP/IdP) `security` (SIEM, SOC tools) `monitoring` `backup` · `printer` `scanner` `device`
 
 Override per element or zone with `icon:`, using any [Lucide](https://lucide.dev/icons) name (`server-cog`, `shield-check` …) or an image path relative to the YAML file. Images are embedded at build time, so vendor logos can live in the repo.
+
+### Systems
+
+Zones and hosts describe *where* something runs. Systems describe *what it is for*. One element can serve several purposes, so membership is many-to-many:
+
+```yaml
+systems:
+  - id: tms
+    name: TMS
+    owner: team-logistics
+    criticality: high
+    icon: truck
+  - id: wms-new
+    name: WMS (new)
+
+elements:
+  - id: tms-app
+    systems: [tms]                       # inherited by everything below it
+    children: [ ... ]
+  - id: label-printers
+    kind: printer
+    systems: [tms, wms-new]              # shared device
+  - id: hand-scanners
+    kind: scanner
+    systems: [crossdock, wms-legacy, wms-new]
+```
+
+System ids have their own namespace, so a system `erp` and an element `erp` can coexist. Unknown systems are errors, and empty systems are warnings. Aspect selectors also accept `systems: [...]`, e.g. "every WMS component must have EDR".
+
+### Views
+
+| View | Shows | Use it for |
+|---|---|---|
+| **Network** | Zones / VLANs → hosts → components, as modelled | Where does what run, what is exposed |
+| **Systems** | One box per system. Elements shared by several systems get their own box (*TMS + WMS (new)*) with the systems' colours on top. Neighbours outside the systems are grouped on the left | Who owns what, what a system depends on, which devices are shared |
+| **Servers** | Component connections rolled up to the network endpoints that carry them (the VM, physical host, cluster or appliance with the IP). Every server shows the components it runs | **What the firewall actually sees**, and which rules are needed |
+
+In the Servers view, **Needed rules** lists every flow that crosses a firewall, with source and destination IPs, port, the matching rule and how many component connections need it. A flow is *allowed*, *missing* (no rule) or *denied*. Click a row to see the flow and the component connections behind it, filter for missing flows, or download it as CSV for the firewall team. The same list is available on the command line:
+
+```bash
+npm run rules                 # table
+npm run rules -- --missing    # only what is not allowed yet (exit 1 if any)
+npm run rules -- --csv > flows.csv
+```
+
+![systems view – shared printers and scanners in their own boxes](docs/systems.png)
+
+![servers view – needed rules and the component connections behind a flow](docs/servers.png)
 
 ### Cross-cutting concerns (aspects)
 
@@ -145,7 +196,7 @@ aspects:
     expect:  { kinds: [database, fileshare, directory] }
 ```
 
-Selectors: `ids`, `kinds`, `zones` (including sub-zones), `tags`, `runsOn` (anywhere below these elements), `exclude`.
+Selectors: `ids`, `kinds`, `zones` (including sub-zones), `tags`, `systems`, `runsOn` (anywhere below these elements), `exclude`.
 An element can opt in with `aspects: [edr]` or out with `aspects: ["!soc-logging"]`.
 
 * Each member gets a generated connection, so `npm run check` tells you whether the firewall actually lets the logs, agents or scrapes through.
@@ -179,9 +230,10 @@ A source CIDR that is not inside any known zone is treated as **untrusted** (int
 
 * **Layout**: zones are placed left to right (`⇢`) or top to bottom (`⇣`) **in the order they are declared**, e.g. Internet → DMZ → App → DB → Management. Connections against that order (outbound to the internet, monitoring scrapes …) are drawn backwards, with the arrowhead at the start of the line.
 * **Pan**: drag the background or scroll with a trackpad. **Zoom**: mouse wheel or pinch, `+`/`−` buttons, `F` to fit.
-* **Zoom levels**: *Zones* shows only zone-to-zone traffic, *Systems* collapses hosts and clusters, *All* shows everything. Double-click any container to collapse or expand it. Edges are aggregated onto the visible parent.
+* **Zoom levels**: *Zones* shows only zone-to-zone traffic, *Hosts* collapses hosts and clusters, *All* shows everything. Double-click any container to collapse or expand it. Edges are aggregated onto the visible parent.
 * **Attack surface**: highlights everything reachable from the internet (🌐) and how many hops downstream (`+n`) each element is.
 * **Click** an element, zone or edge for details: interfaces with the rules that open them, incoming and outgoing connections with the allowing rules, findings, metadata and links.
+* **Systems panel**: click a system to highlight its parts and zoom to them. Elements show the systems they belong to in the sidebar.
 * **Checks panel**: click a finding to jump to it. **Search** (`/`) by name, id, tag, tech, owner or IP.
 * **Legend**: lists the edge colours and lets you filter by connection type. **⤓ SVG** exports the current view.
 
@@ -190,8 +242,9 @@ A source CIDR that is not inside any known zone is treated as **untrusted** (int
 ```
 landscape/          the example model (replace with yours)
 schema/             JSON schema for editor support
-src/model/          parser, resolver, checks (no browser deps; used by CLI, viewer and tests)
+src/model/          parser, resolver, checks, derived views (no browser deps; used by CLI, viewer and tests)
 src/cli/check.ts    CI entry point
+src/cli/rules.ts    required firewall flows (table / CSV)
 src/viewer/         React + SVG viewer, ELK for hierarchical layout
 tests/              vitest
 ```

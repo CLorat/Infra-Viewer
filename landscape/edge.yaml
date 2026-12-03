@@ -50,6 +50,7 @@ elements:
   - id: reverse-proxy
     name: Reverse Proxy
     kind: loadbalancer
+    systems: [webshop]
     zone: dmz
     parent: esx-01
     tech: HAProxy 2.8 on Debian 12 (VM)

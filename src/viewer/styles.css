@@ -133,3 +133,16 @@ main { position: relative; flex: 1; overflow: hidden; }
 .aspect-badge.gap { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.45; } }
 .lod-low .icon-tile { transform-box: fill-box; }
+
+/* ---------------------------------------------------------------- views & systems */
+.group.views button { display: inline-flex; align-items: center; gap: 5px; }
+.flows-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: #fff; }
+.flows-btn.active { background: #e0ecff; color: #1d4ed8; font-weight: 600; }
+.system-pill { background: #fff; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin: 2px 4px 2px 0; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 3px; }
+.via { margin: -2px 0 8px 11px; padding: 4px 8px; border-left: 2px dashed #cbd5e1; line-height: 1.5; }
+.flows-panel { width: min(900px, calc(100% - 440px)); max-height: 40%; }
+.flows th { text-align: left; color: var(--muted); font-weight: 500; position: sticky; top: 24px; background: #fff; }
+.flows tr.clickable { cursor: pointer; }
+.flows tr.clickable:hover td { background: #f8fafc; }
+.panel-head select, .panel-head button.small { font: inherit; font-size: 11.5px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 2px 6px; }

@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Business / application systems. Elements declare membership with `systems: [...]`
+# (several allowed – a label printer can serve TMS and WMS). Children inherit it.
+
+systems:
+  - id: webshop
+    name: Webshop
+    owner: team-shop
+    criticality: high
+    icon: shopping-cart
+    color: "#2563eb"
+  - id: erp
+    name: ERP
+    owner: team-finance-it
+    criticality: critical
+    icon: calculator
+    color: "#0f766e"
+  - id: tms
+    name: TMS
+    description: Transport management – carriers, tours, shipping labels
+    owner: team-logistics
+    criticality: high
+    icon: truck
+    color: "#059669"
+  - id: wms-legacy
+    name: WMS (legacy)
+    description: Old warehouse management system, replaced by WMS (new) until end of 2027
+    owner: team-logistics
+    criticality: high
+    icon: warehouse
+    color: "#9a3412"
+  - id: wms-new
+    name: WMS (new)
+    owner: team-logistics
+    criticality: high
+    icon: warehouse
+    color: "#d97706"
+  - id: crossdock
+    name: Crossdock
+    description: Cross-docking process at the Hamburg site
+    owner: team-logistics
+    criticality: medium
+    icon: shuffle
+    color: "#7c3aed"

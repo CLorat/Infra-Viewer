@@ -8,6 +8,7 @@ import type {
   ElementSpec,
   InterfaceSpec,
   SelectorSpec,
+  System,
   Finding,
   FirewallRule,
   Interface,
@@ -32,7 +33,10 @@ const KINDS = [
   'person', 'external', 'system', 'service', 'webapp', 'database', 'queue', 'cache', 'storage',
   'loadbalancer', 'gateway', 'firewall', 'host', 'vm', 'cluster', 'namespace', 'container', 'function', 'saas',
   'fileshare', 'directory', 'security', 'monitoring', 'backup', 'mail', 'proxy', 'router', 'switch', 'vpn',
+  'printer', 'scanner', 'device',
 ];
+/** Default colours for systems without an explicit colour. */
+const SYSTEM_PALETTE = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626', '#4f46e5', '#65a30d', '#c2410c'];
 const CONN_TYPES = ['sync', 'async', 'data', 'replication', 'management', 'monitoring', 'auth', 'dns', 'backup'];
 
 const asList = (v: unknown): string[] =>
@@ -58,6 +62,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   const connSpecs: Array<{ spec: ConnectionSpec & { aspect?: string }; file: string }> = [];
   const aspects: Aspect[] = [];
   const aspectSpecs: Array<{ spec: AspectSpec; file: string }> = [];
+  const systems: System[] = [];
   let title = 'Landscape';
 
   const ids = new Map<string, string>(); // id → "zone"/"element" + file
@@ -159,6 +164,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       kind: (e.kind as Element['kind']) ?? 'service',
       icon: e.icon,
       aspectRefs: asList(e.aspects),
+      systems: asList(e.systems),
       zone: e.zone,
       parent: e.parent ?? parent,
       tech: e.tech,
@@ -187,6 +193,26 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     for (const e of data.elements ?? []) addElement(e, file);
     for (const c of data.connections ?? []) connSpecs.push({ spec: c, file });
     for (const a of data.aspects ?? []) aspectSpecs.push({ spec: a, file });
+    for (const s of data.systems ?? []) {
+      // systems have their own id namespace (a system "erp" and a server "erp" may coexist)
+      if (typeof s?.id !== 'string' || !ID_RE.test(s.id) || systems.some((x) => x.id === s.id)) {
+        err(systems.some((x) => x.id === s?.id) ? 'duplicate-id' : 'invalid-id', `system with invalid or duplicate id ${JSON.stringify(s?.id)}`, [], file);
+        continue;
+      }
+      systems.push({
+        id: s.id,
+        name: s.name ?? s.id,
+        description: s.description,
+        owner: s.owner,
+        icon: s.icon,
+        color: s.color ?? SYSTEM_PALETTE[systems.length % SYSTEM_PALETTE.length],
+        criticality: s.criticality,
+        links: s.links ?? {},
+        meta: s.meta ?? {},
+        members: [],
+        source: { file },
+      });
+    }
   }
 
   const zoneById = new Map(zones.map((z) => [z.id, z]));
@@ -232,6 +258,22 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     e.zone = z;
   }
 
+  // Systems: validate, inherit from parents, collect members
+  const systemById = new Map(systems.map((s) => [s.id, s]));
+  for (const e of elements) {
+    for (const s of e.systems) if (!systemById.has(s)) err('unknown-ref', `element ${e.id}: unknown system "${s}"`, [e.id], e.source.file);
+    e.systems = e.systems.filter((s) => systemById.has(s));
+  }
+  const inherited = (e: Element, depth = 0): string[] =>
+    e.systems.length || !e.parent || depth > 64 ? e.systems : inherited(elById.get(e.parent)!, depth + 1);
+  // only inherit from parents that are themselves in a system (hosts/hypervisors usually are not)
+  const ownSystems = new Map(elements.map((e) => [e.id, [...e.systems]]));
+  for (const e of elements) {
+    if (!e.systems.length && e.parent) e.systems = inherited({ ...e, systems: ownSystems.get(e.id)! }, 0);
+  }
+  for (const e of elements) for (const s of e.systems) systemById.get(s)!.members.push(e.id);
+  for (const s of systems) if (!s.members.length) warn('empty-system', `system ${s.id} has no members`, [], s.source.file);
+
   // Cross-cutting aspects → members, gaps and generated connections
   const aspectIds = new Set<string>();
   const ancestorsOf = (id: string) => {
@@ -262,7 +304,9 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     const zonesSel = asList(sel.zones);
     const tags = asList(sel.tags);
     const runsOn = asList(sel.runsOn);
-    const hasCriteria = kinds.length + zonesSel.length + tags.length + runsOn.length > 0;
+    const sysSel = asList(sel.systems);
+    for (const s of sysSel) if (!systemById.has(s)) err('unknown-ref', `${ctx}: unknown system "${s}"`, [], file);
+    const hasCriteria = kinds.length + zonesSel.length + tags.length + runsOn.length + sysSel.length > 0;
     for (const e of elements) {
       const byId = asList(sel.ids).includes(e.id);
       const byCriteria =
@@ -270,7 +314,8 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
         (!kinds.length || kinds.includes(e.kind)) &&
         (!zonesSel.length || zoneChainOf(e.zone).some((z) => zonesSel.includes(z))) &&
         (!tags.length || e.tags.some((t) => tags.includes(t))) &&
-        (!runsOn.length || ancestorsOf(e.id).some((a) => runsOn.includes(a)));
+        (!runsOn.length || ancestorsOf(e.id).some((a) => runsOn.includes(a))) &&
+        (!sysSel.length || e.systems.some((s) => sysSel.includes(s)));
       if ((byId || byCriteria) && !asList(sel.exclude).includes(e.id)) out.add(e.id);
     }
     return out;
@@ -510,5 +555,5 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     }
   }
 
-  return { landscape: { title, zones, elements, connections, firewall, policies, aspects }, findings };
+  return { landscape: { title, zones, elements, connections, firewall, policies, aspects, systems }, findings };
 }
