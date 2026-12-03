@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../schema/landscape.schema.json
-# External actors and everything at the edge (DMZ).
+# External actors and the DMZ (VLAN 110) behind the perimeter firewall.
 
 elements:
   - id: customer
@@ -8,7 +8,7 @@ elements:
     zone: internet
     description: Shop visitors using a browser or the mobile app
     connections:
-      - to: edge-lb:https
+      - to: reverse-proxy:https
         type: sync
         encrypted: true
         description: Browse shop, place orders
@@ -21,11 +21,18 @@ elements:
     interfaces:
       - { id: api, port: 443, app: https, exposure: public, endpoint: "https://api.psp.example" }
     connections:
-      - to: edge-lb:https
+      - to: reverse-proxy:https
         type: async
         encrypted: true
         auth: hmac-signature
         description: Payment status webhooks
+
+  - id: internet-mx
+    name: Internet mail servers
+    kind: external
+    zone: internet
+    interfaces:
+      - { id: smtp, port: 25, app: smtp, exposure: public }
 
   - id: logistics
     name: Logistics Partner
@@ -40,14 +47,16 @@ elements:
         data: [shipping-labels]
         description: Pulls shipment files every 15 min
 
-  - id: edge-lb
-    name: Edge Load Balancer + WAF
+  - id: reverse-proxy
+    name: Reverse Proxy
     kind: loadbalancer
     zone: dmz
-    tech: AWS ALB + WAF
-    owner: team-platform
+    parent: esx-01
+    tech: HAProxy 2.8 on Debian 12 (VM)
+    owner: team-infra
+    ip: 10.0.110.10
     interfaces:
-      - { id: https, port: 443, app: https, exposure: public, endpoint: "https://shop.example.com" }
+      - { id: https, port: 443, app: https, exposure: public, endpoint: "https://shop.example.com → NAT 203.0.113.10" }
       - { id: http, port: 80, app: http, exposure: public, description: Redirects to https only }
     connections:
       - to: storefront:http
@@ -60,13 +69,48 @@ elements:
         type: async
         encrypted: true
         description: forwards PSP webhooks
+      - to: dc-01:dns
+        type: dns
+
+  - id: web-proxy
+    name: Outbound Web Proxy
+    kind: gateway
+    zone: dmz
+    parent: esx-02
+    tech: Squid 6 (VM)
+    owner: team-infra
+    ip: 10.0.110.20
+    interfaces:
+      - { id: proxy, port: 3128, app: http-proxy, exposure: internal }
+    connections:
+      - to: psp:api
+        type: sync
+        encrypted: true
+        description: CONNECT tunnel for payment API calls
+
+  - id: mail-relay
+    name: Mail Relay
+    kind: gateway
+    zone: dmz
+    parent: esx-02
+    tech: Postfix (VM)
+    owner: team-infra
+    ip: 10.0.110.25
+    interfaces:
+      - { id: smtp, port: 25, app: smtp, exposure: internal }
+    connections:
+      - to: internet-mx:smtp
+        type: data
+        encrypted: true
+        description: outgoing order confirmations (STARTTLS)
 
   - id: sftp-gw
     name: SFTP Gateway
     kind: host
     zone: dmz
-    tech: OpenSSH on EC2
-    ip: 10.10.1.20
+    parent: esx-01
+    tech: OpenSSH on Debian 12 (VM)
+    ip: 10.0.110.30
     owner: team-integration
     interfaces:
       - { id: sftp, port: 22, app: sftp, exposure: partner }

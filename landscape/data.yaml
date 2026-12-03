@@ -1,49 +1,67 @@
 # yaml-language-server: $schema=../schema/landscape.schema.json
-# Data tier (micro-segmented: even traffic inside the zone is filtered).
+# Database VLAN 130 – micro-segmented: even traffic inside the VLAN is filtered.
 
 elements:
-  - id: orders-db
-    name: Orders DB
-    kind: database
-    zone: data
-    tech: Aurora PostgreSQL 16
-    owner: team-checkout
-    ip: 10.10.3.10
-    tags: [pii, pci]
-    interfaces:
-      - { id: postgres, port: 5432, app: postgres, exposure: internal }
-    meta:
-      backup: daily, 35 days retention
-      rpo: 5m
-    connections:
-      - to: backup-vault:s3
-        type: backup
-        encrypted: true
-        auth: iam
+  - id: pg-01
+    name: pg-01 (physical)
+    kind: host
+    zone: db
+    tech: Dell R750, Rocky Linux 9
+    ip: 10.0.130.11
+    meta: { rack: C12, "U": 20-21, serial: "ABC123" }
+    children:
+      - id: orders-db
+        name: Orders DB (primary)
+        kind: database
+        tech: PostgreSQL 16 / Patroni
+        owner: team-checkout
+        ip: 10.0.130.10
+        tags: [pii, pci]
+        interfaces:
+          - { id: postgres, port: 5432, app: postgres, exposure: internal, description: cluster VIP }
+        meta:
+          backup: pgBackRest daily full, WAL continuous
+          rpo: 5m
+        connections:
+          - to: orders-db-replica:postgres
+            type: replication
+            encrypted: true
+            description: streaming replication
+          - to: backup-nas:nfs
+            type: backup
+            encrypted: true
+            description: pgBackRest repository (encrypted)
 
-  - id: kafka
-    name: Event Bus
+  - id: pg-02
+    name: pg-02 (physical)
+    kind: host
+    zone: db
+    tech: Dell R750, Rocky Linux 9
+    ip: 10.0.130.12
+    meta: { rack: C13 }
+    children:
+      - id: orders-db-replica
+        name: Orders DB (replica)
+        kind: database
+        tech: PostgreSQL 16 / Patroni
+        ip: 10.0.130.12
+        interfaces:
+          - { id: postgres, port: 5432, app: postgres, exposure: private }
+
+  - id: rabbitmq
+    name: Message Broker
     kind: queue
-    zone: data
-    tech: Amazon MSK
-    ip: 10.10.3.20
+    zone: db
+    tech: RabbitMQ 3.13 cluster
+    ip: 10.0.130.20
     interfaces:
-      - { id: kafka, port: 9094, app: kafka-tls, exposure: internal }
+      - { id: amqps, port: 5671, app: amqps, exposure: internal }
 
   - id: redis
     name: Session Cache
     kind: cache
-    zone: data
-    tech: ElastiCache Redis
-    ip: 10.10.3.30
+    zone: db
+    tech: Redis 7 Sentinel
+    ip: 10.0.130.30
     interfaces:
       - { id: redis, port: 6379, app: redis, exposure: internal }
-
-  - id: backup-vault
-    name: Backup Vault
-    kind: storage
-    zone: data
-    tech: S3 (Object Lock)
-    ip: 10.10.3.40
-    interfaces:
-      - { id: s3, port: 443, app: https, exposure: private }

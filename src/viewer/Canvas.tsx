@@ -175,6 +175,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
               <text x={16} y={24} className="zone-title" fill={st.stroke}>
                 {z.trust === 'untrusted' ? '🌍 ' : '🛡 '}
                 {z.name}
+                {z.vlan ? ` · VLAN ${z.vlan}` : ''}
               </text>
               <text x={w - 14} y={24} textAnchor="end" className="zone-sub" fill={st.stroke}>
                 {st.label}
@@ -192,6 +193,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
           <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 2} strokeDasharray="8 5" />
           <text x={16} y={28} className="zone-title" fill={st.stroke}>
             🛡 {z.name}
+            {z.vlan ? ` · VLAN ${z.vlan}` : ''}
           </text>
           <text x={16} y={50} className="zone-sub" fill={st.stroke}>
             {countDescendants(tree, n.id)} elements · {st.label}
@@ -330,7 +332,8 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
           stroke={color}
           strokeWidth={isSel ? 3 : worst === 'error' ? 2.5 : info.connections.length > 1 ? 2 : 1.5}
           strokeDasharray={dash}
-          markerEnd={`url(#arrow-${color.slice(1)})`}
+          markerEnd={info.reversed ? undefined : `url(#arrow-${color.slice(1)})`}
+          markerStart={info.reversed ? `url(#arrow-${color.slice(1)})` : undefined}
         />
         {lbl && showLabel && (
           <g transform={`translate(${(lbl.x ?? 0) + off.x}, ${(lbl.y ?? 0) + off.y})`} className="edge-label">

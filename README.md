@@ -19,7 +19,7 @@ npm install
 npm run dev        # viewer on http://localhost:5173, live-reloads on every YAML change
 npm run check      # validate model + firewall/exposure checks (exit 1 on errors)
 npm test
-npm run build      # static site in dist/ (host it on GitHub Pages, S3, nginx …)
+npm run build      # static site in dist/ (host it on any web server, e.g. internal nginx)
 ```
 
 Use another model directory with `LANDSCAPE_DIR=../my-infra/landscape npm run dev` or `npm run check -- ../my-infra/landscape`.
@@ -31,17 +31,31 @@ All `*.yaml` files below `landscape/` are merged. Split them however you like, f
 VS Code with the YAML extension gives autocompletion and validation from [`schema/landscape.schema.json`](schema/landscape.schema.json).
 
 ```yaml
-zones:                               # network segments, nestable
+zones:                               # network segments / VLANs, nestable
   - id: internet
     trust: untrusted                 # untrusted | partner | low | medium | high | restricted
     cidrs: [0.0.0.0/0]
-  - id: aws-prod
-    cidrs: [10.10.0.0/16]
+  - id: dc
+    name: Datacenter FRA-1
+    cidrs: [10.0.0.0/16]
     zones:
-      - { id: dmz,  trust: low,  cidrs: [10.10.1.0/24] }
-      - { id: data, trust: high, cidrs: [10.10.3.0/24], microsegmented: true }  # also filter inside the zone
+      - { id: dmz, vlan: 110, trust: low,  cidrs: [10.0.110.0/24] }
+      - { id: app, vlan: 120, trust: medium, cidrs: [10.0.120.0/24] }
+      - { id: db,  vlan: 130, trust: high, cidrs: [10.0.130.0/24], microsegmented: true }  # also filter inside the VLAN
 
 elements:
+  - id: esx-01                       # physical host / hypervisor
+    kind: host
+    zone: mgmt
+    tech: ESXi 8 on Dell R650
+    meta: { rack: C10 }
+  - id: reverse-proxy
+    kind: loadbalancer
+    zone: dmz
+    parent: esx-01                   # "runs on" – a VM may live in another VLAN than its host
+    ip: 10.0.110.10
+    interfaces:
+      - { id: https, port: 443, app: https, exposure: public, endpoint: "shop.example.com → NAT 203.0.113.10" }
   - id: k8s-prod
     kind: cluster                    # person, external, saas, service, webapp, database, queue, cache,
     zone: app                        # storage, loadbalancer, gateway, firewall, host, vm, cluster,
@@ -63,20 +77,22 @@ elements:
         meta: { anything: you like }  # free metadata, shown in the viewer
 
 connections:                         # or declare them centrally
-  - { from: customer, to: edge-lb:https, type: sync, encrypted: true }
+  - { from: customer, to: reverse-proxy:https, type: sync, encrypted: true }
 
 firewall:                            # first match wins, default deny between zones
-  - { id: fw-300, device: sg-data, from: app, to: orders-db, ports: 5432, ticket: SEC-123 }
+  - { id: c-200, device: fw-core, from: app, to: orders-db, ports: 5432, ticket: SEC-123 }
   # from/to: zone id | element id | CIDR | any (or a list); ports: 443 | "8000-8100" | [80, 443]
 
 policies:
-  - id: no-internet-to-data
-    deny: { from: internet, to: data }
+  - id: no-internet-to-db
+    deny: { from: internet, to: db }
   - id: tls-from-outside
     requireEncryption: { from: [internet, partner-net], to: any }
 ```
 
-An element can also point to its host with `parent: <id>` instead of nesting it under `children`. If an element sets a different `zone` than its parent, it is drawn in that zone.
+An element can point to what it runs on with `parent: <id>` or be nested under `children`. It is drawn inside its parent when both are in the same zone. Otherwise (e.g. a DMZ VM on an ESXi host in the management VLAN) it is drawn in its own zone, and the sidebar shows the *runs on* chain.
+
+The example in `landscape/` is an on-premise datacenter: a perimeter and a core firewall, VLANs for DMZ, application, database, infrastructure, backup and management, ESXi hosts with VMs, physical DB servers with replication, an RKE2 Kubernetes cluster, AD, an outbound proxy, a mail relay and Veeam backup. Nothing in the tool is cloud-specific.
 
 ## What `npm run check` verifies
 
@@ -102,6 +118,7 @@ A source CIDR that is not inside any known zone is treated as **untrusted** (int
 
 ## Viewer
 
+* **Layout**: zones are placed left to right (`⇢`) or top to bottom (`⇣`) **in the order they are declared**, e.g. Internet → DMZ → App → DB → Management. Connections against that order (outbound to the internet, monitoring scrapes …) are drawn backwards, with the arrowhead at the start of the line.
 * **Pan**: drag the background or scroll with a trackpad. **Zoom**: mouse wheel or pinch, `+`/`−` buttons, `F` to fit.
 * **Zoom levels**: *Zones* shows only zone-to-zone traffic, *Systems* collapses hosts and clusters, *All* shows everything. Double-click any container to collapse or expand it. Edges are aggregated onto the visible parent.
 * **Attack surface**: highlights everything reachable from the internet (🌐) and how many hops downstream (`+n`) each element is.
@@ -122,6 +139,7 @@ tests/              vitest
 
 ## Ideas / next steps
 
-* Importers that generate `firewall.yaml` from AWS security groups, Terraform state, iptables or a firewall vendor export, so the checks compare **real** rules with the model.
+* Importers that generate `firewall.yaml` from the real firewall config (FortiGate, Palo Alto, Check Point, OPNsense/pfSense, iptables/nftables exports), so the checks compare **deployed** rules with the model.
+* Importers for inventory (vCenter, NetBox, CMDB) to generate hosts, VMs and IPs.
 * Manual layout hints saved back to git, saved views per audience (ops, security, dev).
 * Show diffs between git revisions in the viewer (what does this PR open up?).

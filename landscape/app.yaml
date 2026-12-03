@@ -1,15 +1,16 @@
 # yaml-language-server: $schema=../schema/landscape.schema.json
-# Application tier: the Kubernetes cluster and what runs on it.
+# Application VLAN 120: the on-prem Kubernetes cluster and the ERP.
 
 elements:
   - id: k8s-prod
-    name: EKS prod
+    name: Kubernetes prod
     kind: cluster
     zone: app
-    tech: Kubernetes 1.31
+    tech: RKE2 on 3 VMs (k8s-node-01..03)
     owner: team-platform
+    ip: [10.0.120.11, 10.0.120.12, 10.0.120.13]
     interfaces:
-      - { id: api, port: 443, app: https, exposure: internal, description: Kubernetes API server }
+      - { id: api, port: 6443, app: https, exposure: internal, description: Kubernetes API server }
     children:
       - id: ns-shop
         name: namespace shop
@@ -49,17 +50,17 @@ elements:
                 encrypted: true
                 auth: password
                 data: [orders, pii]
-              - to: kafka:kafka
+              - to: rabbitmq:amqps
                 type: async
                 encrypted: true
                 auth: mtls
                 description: publishes OrderPlaced
-              - to: psp:api
+              - to: web-proxy:proxy
                 type: sync
                 encrypted: true
                 auth: api-key
                 data: [payment-token]
-                description: Authorize / capture payments
+                description: Authorize / capture payments at the PSP (via proxy)
 
           - id: order-worker
             name: Order Worker
@@ -67,7 +68,7 @@ elements:
             tech: Kotlin
             owner: team-checkout
             connections:
-              - to: kafka:kafka
+              - to: rabbitmq:amqps
                 type: async
                 encrypted: true
                 auth: mtls
@@ -76,6 +77,11 @@ elements:
                 type: sync
                 encrypted: true
                 auth: password
+              - to: erp:api
+                type: sync
+                encrypted: true
+                auth: basic
+                description: creates invoices
               - to: sftp-gw:sftp
                 type: data
                 encrypted: true
@@ -98,3 +104,23 @@ elements:
                 type: sync
                 encrypted: true
                 auth: password
+              - to: dc-01:ldaps
+                type: auth
+                encrypted: true
+                description: staff login against Active Directory
+
+  - id: erp
+    name: ERP
+    kind: service
+    zone: app
+    parent: esx-02
+    tech: ERP on Windows Server 2022 (VM)
+    owner: team-finance-it
+    ip: 10.0.120.50
+    interfaces:
+      - { id: api, port: 443, app: https, exposure: internal }
+    connections:
+      - to: mail-relay:smtp
+        type: data
+        encrypted: false
+        description: invoice mails (plain SMTP inside the DC)

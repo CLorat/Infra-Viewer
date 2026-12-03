@@ -90,7 +90,7 @@ export function App() {
       const hits = analysis.landscape.elements
         .filter((e) => [e.id, e.name, e.tech, e.owner, ...e.tags, ...e.ips].some((v) => v?.toLowerCase().includes(q)))
         .map((e) => rep(e.id));
-      const zones = analysis.landscape.zones.filter((z) => [z.id, z.name, ...z.cidrs].some((v) => v.toLowerCase().includes(q))).map((z) => z.id);
+      const zones = analysis.landscape.zones.filter((z) => [z.id, z.name, ...z.cidrs, z.vlan ? `vlan ${z.vlan}` : ''].some((v) => v.toLowerCase().includes(q))).map((z) => z.id);
       return { nodes: withAncestors([...hits, ...zones]), edges: new Set(), hot: new Set(hits) };
     }
     if (selection?.kind === 'node' && tree.has(selection.id)) {

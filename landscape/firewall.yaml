@@ -1,33 +1,37 @@
 # yaml-language-server: $schema=../schema/landscape.schema.json
 #
-# Firewall rules / security groups as they are (or should be) deployed.
+# Firewall policies as configured on the perimeter and core firewalls.
 # Rules are evaluated first-match; anything not allowed between zones is denied.
 # `npm run check` verifies that every rule is needed and none opens more than declared.
 
 firewall:
-  # --- Internet edge -------------------------------------------------------
-  - { id: fw-100, device: sg-edge-lb, from: internet, to: edge-lb, ports: 443, comment: public shop }
-  - { id: fw-101, device: sg-edge-lb, from: internet, to: edge-lb, ports: 80, comment: http → https redirect }
-  - { id: fw-110, device: vpn-partner, from: 172.16.50.10, to: sftp-gw, ports: 22, ticket: SEC-412 }
+  # --- fw-perimeter: Internet / partner ↔ DMZ ------------------------------
+  - { id: p-100, device: fw-perimeter, from: internet, to: reverse-proxy, ports: 443, comment: "VIP 203.0.113.10 → 10.0.110.10" }
+  - { id: p-101, device: fw-perimeter, from: internet, to: reverse-proxy, ports: 80, comment: http → https redirect }
+  - { id: p-110, device: fw-perimeter, from: 172.16.50.10, to: sftp-gw, ports: 22, comment: S2S VPN logistics, ticket: SEC-412 }
+  - { id: p-200, device: fw-perimeter, from: web-proxy, to: psp, ports: 443 }
+  - { id: p-201, device: fw-perimeter, from: mail-relay, to: internet, ports: 25 }
 
-  # --- DMZ → App -----------------------------------------------------------
-  - { id: fw-200, device: sg-app, from: edge-lb, to: storefront, ports: 8080 }
-  - { id: fw-201, device: sg-app, from: edge-lb, to: checkout-api, ports: "8443-8444" }
+  # --- fw-core: DMZ ↔ App ---------------------------------------------------
+  - { id: c-100, device: fw-core, from: reverse-proxy, to: storefront, ports: 8080 }
+  - { id: c-101, device: fw-core, from: reverse-proxy, to: checkout-api, ports: "8443-8444" }
+  - { id: c-102, device: fw-core, from: reverse-proxy, to: dc-01, protocol: udp, ports: 53 }
+  - { id: c-110, device: fw-core, from: app, to: web-proxy, ports: 3128 }
+  - { id: c-111, device: fw-core, from: erp, to: mail-relay, ports: 25 }
+  - { id: c-120, device: fw-core, from: order-worker, to: sftp-gw, ports: 22 }
 
-  # --- App → Data ----------------------------------------------------------
-  - { id: fw-300, device: sg-data, from: app, to: orders-db, ports: "5432" }
-  - { id: fw-301, device: sg-data, from: [checkout-api, order-worker], to: kafka, ports: 9094 }
-  - { id: fw-302, device: sg-data, from: storefront, to: redis, ports: 6379 }
-  - { id: fw-303, device: sg-data, from: orders-db, to: backup-vault, ports: 443 }
+  # --- fw-core: App ↔ DB / Infra -------------------------------------------
+  - { id: c-200, device: fw-core, from: app, to: orders-db, ports: 5432 }
+  - { id: c-201, device: fw-core, from: [checkout-api, order-worker], to: rabbitmq, ports: 5671 }
+  - { id: c-202, device: fw-core, from: storefront, to: redis, ports: 6379 }
+  - { id: c-203, device: fw-core, from: orders-db, to: orders-db-replica, ports: 5432, comment: Patroni replication }
+  - { id: c-204, device: fw-core, from: orders-db, to: backup-nas, ports: 2049 }
+  - { id: c-210, device: fw-core, from: [admin-ui, grafana], to: dc-01, ports: 636 }
 
-  # --- App → DMZ / Egress --------------------------------------------------
-  - { id: fw-400, device: sg-app, from: order-worker, to: sftp-gw, ports: 22 }
-  - { id: fw-410, device: nat-egress, from: checkout-api, to: psp, ports: 443 }
-  - { id: fw-411, device: nat-egress, from: app, to: internet, ports: 443, comment: "TODO: narrow down – generic egress" }
-
-  # --- Office / Management -------------------------------------------------
-  - { id: fw-500, device: vpn-office, from: office, to: admin-ui, ports: 8081 }
-  - { id: fw-501, device: vpn-office, from: office, to: bastion, ports: 22 }
-  - { id: fw-502, device: vpn-office, from: office, to: grafana, ports: 3000 }
-  - { id: fw-510, device: sg-app, from: bastion, to: k8s-prod, ports: 443 }
-  - { id: fw-520, device: sg-app, from: monitoring, to: app, ports: "8080-8443" }
+  # --- fw-core: Office / Management / Backup -------------------------------
+  - { id: c-300, device: fw-core, from: office, to: admin-ui, ports: 8081 }
+  - { id: c-301, device: fw-core, from: office, to: bastion, ports: 22 }
+  - { id: c-302, device: fw-core, from: office, to: grafana, ports: 3000 }
+  - { id: c-310, device: fw-core, from: bastion, to: k8s-prod, ports: 6443 }
+  - { id: c-320, device: fw-core, from: monitoring, to: app, ports: "8080-8443" }
+  - { id: c-330, device: fw-core, from: veeam, to: vcenter, ports: 443 }

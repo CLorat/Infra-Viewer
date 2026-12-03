@@ -72,6 +72,8 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     if (!claim(z?.id, 'zone', file)) return;
     if (z.trust && !TRUST.includes(z.trust)) err('invalid-value', `zone ${z.id}: unknown trust "${z.trust}"`, [z.id], file);
     const cidrs = asList(z.cidrs);
+    if (z.vlan !== undefined && !(Number.isInteger(z.vlan) && z.vlan >= 1 && z.vlan <= 4094))
+      err('invalid-value', `zone ${z.id}: vlan must be 1-4094`, [z.id], file);
     for (const c of cidrs) {
       try {
         parseCidr(c);
@@ -84,6 +86,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       name: z.name ?? z.id,
       trust: (z.trust as Zone['trust']) ?? 'medium',
       cidrs,
+      vlan: z.vlan,
       parent: z.parent ?? parent,
       microsegmented: !!z.microsegmented,
       description: z.description,

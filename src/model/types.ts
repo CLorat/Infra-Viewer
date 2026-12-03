@@ -48,6 +48,8 @@ export interface ZoneSpec {
   trust?: Trust;
   /** Network ranges belonging to the zone. */
   cidrs?: string[];
+  /** VLAN id (on-prem). */
+  vlan?: number;
   /** Nested zones (e.g. VPC → subnet). */
   zones?: ZoneSpec[];
   parent?: string;
@@ -118,7 +120,7 @@ export interface ConnectionSpec {
 
 export interface FirewallRuleSpec {
   id: string;
-  /** Firewall / security group enforcing the rule (element id or free text). */
+  /** Firewall device enforcing the rule (element id or free text). */
   device?: string;
   /** zone id | element id | CIDR | "any" (or a list of those). */
   from: string | string[];
@@ -171,6 +173,7 @@ export interface Zone {
   name: string;
   trust: Trust;
   cidrs: string[];
+  vlan?: number;
   parent?: string;
   microsegmented: boolean;
   description?: string;

@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+# Infrastructure services (VLAN 140) and backup (VLAN 150).
+
+elements:
+  - id: dc-01
+    name: Domain Controller
+    kind: service
+    zone: infra
+    tech: Active Directory, Windows Server 2022
+    owner: team-infra
+    ip: 10.0.140.10
+    interfaces:
+      - { id: ldaps, port: 636, app: ldaps, exposure: internal }
+      - { id: dns, protocol: udp, port: 53, app: dns, exposure: internal }
+      - { id: kerberos, port: 88, app: kerberos, exposure: internal }
+
+  - id: veeam
+    name: Backup Server
+    kind: host
+    zone: backup
+    tech: Veeam B&R 12 on Windows Server
+    owner: team-infra
+    ip: 10.0.150.10
+    connections:
+      - to: vcenter:https
+        type: backup
+        encrypted: true
+        description: VM image backups via vSphere API
+      - to: backup-nas:smb
+        type: backup
+        encrypted: true
+
+  - id: backup-nas
+    name: Backup NAS (immutable)
+    kind: storage
+    zone: backup
+    tech: Hardened Linux repository
+    ip: 10.0.150.20
+    interfaces:
+      - { id: smb, port: 445, app: smb, exposure: private }
+      - { id: nfs, port: 2049, app: nfs, exposure: internal }

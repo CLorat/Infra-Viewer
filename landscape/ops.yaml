@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../schema/landscape.schema.json
-# Operations: people, management access and monitoring.
+# Management VLAN 190: virtualization, firewalls, jump host, monitoring – and the people using them.
 
 elements:
   - id: support-agent
@@ -10,10 +10,10 @@ elements:
       - to: admin-ui:https
         type: sync
         encrypted: true
-        auth: oidc
+        auth: ldap
 
-  - id: sre
-    name: SRE on call
+  - id: admin
+    name: Admin / SRE on call
     kind: person
     zone: office
     connections:
@@ -24,21 +24,73 @@ elements:
       - to: grafana:http
         type: monitoring
         encrypted: false
-        auth: oidc
+        auth: ldap
 
   - id: bastion
-    name: Bastion Host
+    name: Jump Host
     kind: host
     zone: mgmt
-    ip: 10.10.9.5
-    tech: Amazon Linux, SSM
+    parent: esx-01
+    tech: Debian 12 (VM), MFA
+    ip: 10.0.190.5
     interfaces:
       - { id: ssh, port: 22, app: ssh, exposure: internal }
     connections:
       - to: k8s-prod:api
         type: management
         encrypted: true
-        description: kubectl against the API server
+        description: kubectl
+      - to: vcenter:https
+        type: management
+        encrypted: true
+
+  - id: vcenter
+    name: vCenter
+    kind: service
+    zone: mgmt
+    tech: VMware vCenter 8 (appliance)
+    ip: 10.0.190.10
+    interfaces:
+      - { id: https, port: 443, app: https, exposure: internal }
+    connections:
+      - { to: esx-01:mgmt, type: management, encrypted: true }
+      - { to: esx-02:mgmt, type: management, encrypted: true }
+
+  - id: esx-01
+    name: esx-01
+    kind: host
+    zone: mgmt
+    tech: ESXi 8 on Dell R650
+    ip: 10.0.190.21
+    meta: { rack: C10 }
+    interfaces:
+      - { id: mgmt, port: 443, app: https, exposure: private }
+
+  - id: esx-02
+    name: esx-02
+    kind: host
+    zone: mgmt
+    tech: ESXi 8 on Dell R650
+    ip: 10.0.190.22
+    meta: { rack: C11 }
+    interfaces:
+      - { id: mgmt, port: 443, app: https, exposure: private }
+
+  - id: fw-perimeter
+    name: Perimeter Firewall
+    kind: firewall
+    zone: mgmt
+    tech: FortiGate HA pair
+    ip: 10.0.190.1
+    description: Internet / partner VPN ↔ DMZ. Rules with device fw-perimeter.
+
+  - id: fw-core
+    name: Core Firewall
+    kind: firewall
+    zone: mgmt
+    tech: FortiGate HA pair
+    ip: 10.0.190.2
+    description: Routes and filters between all internal VLANs. Rules with device fw-core.
 
   - id: monitoring
     name: Monitoring Stack
@@ -48,7 +100,7 @@ elements:
       - id: prometheus
         name: Prometheus
         kind: service
-        ip: 10.10.9.20
+        ip: 10.0.190.30
         interfaces:
           - { id: http, port: 9090, app: http, exposure: private }
         connections:
@@ -63,9 +115,12 @@ elements:
       - id: grafana
         name: Grafana
         kind: webapp
-        ip: 10.10.9.21
+        ip: 10.0.190.31
         interfaces:
           - { id: http, port: 3000, app: http, exposure: internal }
         connections:
           - to: prometheus:http
             type: monitoring
+          - to: dc-01:ldaps
+            type: auth
+            encrypted: true

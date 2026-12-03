@@ -59,6 +59,12 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
             <dd>
               <code>{z.id}</code>
             </dd>
+            {z.vlan !== undefined && (
+              <>
+                <dt>VLAN</dt>
+                <dd>{z.vlan}</dd>
+              </>
+            )}
             {z.cidrs.length > 0 && (
               <>
                 <dt>CIDRs</dt>
@@ -291,7 +297,8 @@ function ConnectionCard({
               🧱 allowed by{' '}
               {ruleIds.map((r) => (
                 <code key={r} title={ruleTitle(rules.get(r))}>
-                  {r}{' '}
+                  {r}
+                  {rules.get(r)?.device ? ` @ ${rules.get(r)!.device}` : ''}{' '}
                 </code>
               ))}
             </>
@@ -309,7 +316,7 @@ function ConnectionCard({
 }
 
 const ruleTitle = (r?: FirewallRule) =>
-  r ? `${r.action} ${r.from.join(',')} → ${r.to.join(',')} ${r.protocol}/${formatPorts(r.ports)}${r.comment ? ' – ' + r.comment : ''}` : '';
+  r ? `${r.device ? r.device + ': ' : ''}${r.action} ${r.from.join(',')} → ${r.to.join(',')} ${r.protocol}/${formatPorts(r.ports)}${r.comment ? ' – ' + r.comment : ''}` : '';
 
 function RuleList({ rules, analysis }: { rules: FirewallRule[]; analysis: Analysis }) {
   if (!rules.length) return <p className="muted small">none</p>;
@@ -320,6 +327,7 @@ function RuleList({ rules, analysis }: { rules: FirewallRule[]; analysis: Analys
           <tr key={r.id}>
             <td>
               <code>{r.id}</code>
+              {r.device && <div className="muted">{r.device}</div>}
             </td>
             <td>
               <span className={r.action === 'deny' ? 'danger-text' : ''}>{r.action}</span> {r.from.join(', ')} → {r.to.join(', ')}{' '}

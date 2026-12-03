@@ -93,6 +93,8 @@ export interface EdgeInfo {
   source: string;
   target: string;
   targetPort?: string;
+  /** Laid out target → source, because the flow goes against the declared zone order. */
+  reversed: boolean;
   connections: Connection[];
   types: ConnectionType[];
   label: string;
@@ -118,8 +120,32 @@ export function edgeLabel(cs: Connection[]): string {
   return ports.length <= 2 ? `${cs.length}× :${ports.join(',')}` : `${cs.length} connections`;
 }
 
+/**
+ * Zones are laid out left → right (or top → bottom) in the order they are declared.
+ * Returns the position of every zone in a depth-first walk of the zone tree.
+ */
+export function zoneRanks(a: Analysis): Map<string, number> {
+  const ranks = new Map<string, number>();
+  const zones = a.landscape.zones;
+  const walk = (parent: string | undefined) => {
+    for (const z of zones.filter((x) => x.parent === parent)) {
+      ranks.set(z.id, ranks.size);
+      walk(z.id);
+    }
+  };
+  walk(undefined);
+  for (const z of zones) if (!ranks.has(z.id)) ranks.set(z.id, ranks.size);
+  return ranks;
+}
+
 export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewState): EdgeInfo[] {
   const groups = new Map<string, EdgeInfo>();
+  const ranks = zoneRanks(a);
+  const rankOf = (id: string) => {
+    const n = tree.get(id);
+    const z = n?.kind === 'zone' ? id : n?.element?.zone;
+    return z !== undefined ? ranks.get(z) ?? -1 : -1;
+  };
   for (const c of a.landscape.connections) {
     if (!view.types.has(c.type)) continue;
     if (!tree.has(c.from) || !tree.has(c.to)) continue;
@@ -127,11 +153,15 @@ export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewS
     const t = representative(tree, view.collapsed, c.to);
     if (s === t) continue;
     if (ancestors(tree, s).includes(t) || ancestors(tree, t).includes(s)) continue;
-    const port = t === c.to && c.toInterface ? `${c.to}::${c.toInterface}` : undefined;
+    const rs = rankOf(s);
+    const rt = rankOf(t);
+    const reversed = rs >= 0 && rt >= 0 && rs > rt;
+    // reversed edges attach to the node, not the (west-side) interface port
+    const port = !reversed && t === c.to && c.toInterface ? `${c.to}::${c.toInterface}` : undefined;
     const key = `${s}|${t}|${port ?? ''}`;
     let g = groups.get(key);
     if (!g) {
-      g = { id: `e${groups.size}`, source: s, target: t, targetPort: port, connections: [], types: [], label: '' };
+      g = { id: `e${groups.size}`, source: s, target: t, targetPort: port, reversed, connections: [], types: [], label: '' };
       groups.set(key, g);
     }
     g.connections.push(c);
@@ -157,7 +187,7 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
     }));
     if (n.kind === 'zone' && showChildren) {
       const z = n.zone!;
-      const minW = textWidth(z.name, 8.2) + textWidth(`${z.trust} trust · micro-segmented · ${z.cidrs.join(', ')}`, 6.4) + 60;
+      const minW = textWidth(`${z.name} · VLAN ${z.vlan ?? ''}`, 8.2) + textWidth(`${z.trust} trust · micro-segmented · ${z.cidrs.join(', ')}`, 6.4) + 60;
       return {
         id,
         layoutOptions: {
@@ -195,8 +225,8 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
 
   const elkEdges: ElkExtendedEdge[] = edges.map((e) => ({
     id: e.id,
-    sources: [e.source],
-    targets: [e.targetPort ?? e.target],
+    sources: e.reversed ? [e.target] : [e.source],
+    targets: e.reversed ? [e.source] : [e.targetPort ?? e.target],
     labels: [{ id: `${e.id}_l`, text: e.label, width: textWidth(e.label), height: 16 }],
   }));
 

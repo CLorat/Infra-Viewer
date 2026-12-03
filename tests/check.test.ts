@@ -163,6 +163,6 @@ describe('example landscape', () => {
   it('has no errors', () => {
     const a = loadLandscape('landscape');
     expect(a.findings.filter((f) => f.severity === 'error')).toEqual([]);
-    expect(Object.keys(a.exposed)).toEqual(['edge-lb']);
+    expect(Object.keys(a.exposed)).toEqual(['reverse-proxy']);
   });
 });
