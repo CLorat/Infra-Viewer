@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Index } from '../model/check';
 import type { Analysis, ConnectionType, Finding, Severity } from '../model/types';
 import { Canvas, type CanvasHandle, type Emphasis, type Selection } from './Canvas';
-import { ancestors, buildEdges, buildTree, layout, representative, ROOT } from './graph';
+import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT } from './graph';
+import { HtmlIcon, KIND_ICON } from './icons';
 import { FindingList, Sidebar } from './Sidebar';
-import { CONNECTION_COLORS, CONNECTION_DASH, CONNECTION_LABEL, EXPOSURE_STYLE, SEVERITY_COLOR, SEVERITY_ICON, TRUST_STYLE } from './theme';
+import { CONNECTION_COLORS, CONNECTION_DASH, CONNECTION_LABEL, EXPOSURE_STYLE, KIND_COLOR, SEVERITY_COLOR, SEVERITY_ICON, TRUST_STYLE } from './theme';
 
 type Mode = 'all' | 'exposure';
 const ALL_TYPES = Object.keys(CONNECTION_LABEL) as ConnectionType[];
@@ -24,6 +25,9 @@ export function App() {
   const [sevFilter, setSevFilter] = useState<Set<Severity>>(new Set(['error', 'warning']));
   const [showLegend, setShowLegend] = useState(false);
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
+  const [aspectsOn, setAspectsOn] = useState<Set<string>>(new Set());
+  const [aspectFocus, setAspectFocus] = useState<string | null>(null);
+  const [showAspects, setShowAspects] = useState(true);
   const canvas = useRef<CanvasHandle>(null);
 
   // live reload when YAML files change (vite dev server)
@@ -36,7 +40,14 @@ export function App() {
 
   const ix = useMemo(() => new Index(analysis.landscape), [analysis]);
   const tree = useMemo(() => buildTree(analysis), [analysis]);
-  const view = useMemo(() => ({ collapsed, types, direction }), [collapsed, types, direction]);
+  const view = useMemo(() => ({ collapsed, types, direction, aspects: aspectsOn }), [collapsed, types, direction, aspectsOn]);
+  const badges = useMemo(() => aspectBadges(analysis), [analysis]);
+  const aspects = analysis.landscape.aspects ?? [];
+  const focusAspect = (id: string | null) => {
+    setAspectFocus(id);
+    setSelection(null);
+    if (id) setAspectsOn((prev) => new Set([...prev, id]));
+  };
   const edges = useMemo(() => buildEdges(analysis, tree, view), [analysis, tree, view]);
   const edgeMap = useMemo(() => new Map(edges.map((e) => [e.id, e])), [edges]);
 
@@ -93,6 +104,12 @@ export function App() {
       const zones = analysis.landscape.zones.filter((z) => [z.id, z.name, ...z.cidrs, z.vlan ? `vlan ${z.vlan}` : ''].some((v) => v.toLowerCase().includes(q))).map((z) => z.id);
       return { nodes: withAncestors([...hits, ...zones]), edges: new Set(), hot: new Set(hits) };
     }
+    const fa = aspects.find((x) => x.id === aspectFocus);
+    if (fa && !selection) {
+      const ids = [...fa.members, ...fa.gaps, ...(fa.target ? [fa.target] : [])].filter((x) => tree.has(x)).map(rep);
+      const es = edges.filter((e) => e.connections.some((c) => c.aspect === fa.id));
+      return { nodes: withAncestors(ids), edges: new Set(es.map((e) => e.id)), hot: new Set(fa.gaps.map(rep)) };
+    }
     if (selection?.kind === 'node' && tree.has(selection.id)) {
       const id = selection.id;
       const es = edges.filter((e) => e.source === id || e.target === id || ancestors(tree, e.source).includes(id) || ancestors(tree, e.target).includes(id));
@@ -118,7 +135,7 @@ export function App() {
         const cur = queue.shift()!;
         for (const c of analysis.landscape.connections) {
           if (c.from !== cur || hops.has(c.to) || untrusted.includes(c.to)) continue;
-          if (!types.has(c.type)) continue;
+          if (c.aspect ? !aspectsOn.has(c.aspect) : !types.has(c.type)) continue;
           hops.set(c.to, hops.get(cur)! + 1);
           queue.push(c.to);
         }
@@ -138,7 +155,7 @@ export function App() {
       };
     }
     return {};
-  }, [query, selection, mode, analysis, tree, collapsed, edges, edgeMap, ix, types]);
+  }, [query, selection, mode, analysis, tree, collapsed, edges, edgeMap, ix, types, aspects, aspectFocus, aspectsOn]);
 
   // ----------------------------------------------------------- actions
   const toggle = useCallback((id: string) => {
@@ -180,6 +197,13 @@ export function App() {
   );
 
   const onFinding = (f: Finding) => {
+    const asp = f.refs.find((r) => r.startsWith('aspect:'));
+    if (asp) {
+      focusAspect(asp.slice(7));
+      const el = f.refs.find((r) => tree.has(r));
+      if (el) setPendingFocus(el);
+      return;
+    }
     const conn = f.refs.map((r) => analysis.landscape.connections.find((c) => c.id === r)).find(Boolean);
     if (conn) {
       const e = edges.find((x) => x.connections.includes(conn));
@@ -270,6 +294,11 @@ export function App() {
           <button onClick={() => setShowLegend((s) => !s)} className={showLegend ? 'active' : ''}>
             Legend
           </button>
+          {aspects.length > 0 && (
+            <button onClick={() => setShowAspects((s) => !s)} className={showAspects ? 'active' : ''} title="SOC, AD, monitoring, backup … – concerns that touch many systems">
+              Cross-cutting
+            </button>
+          )}
           <button onClick={exportSvg} title="Download as SVG">
             ⤓ SVG
           </button>
@@ -298,12 +327,70 @@ export function App() {
           selection={selection}
           emphasis={emphasis}
           severityByRef={severityByRef}
+          badges={badges}
           onSelect={setSelection}
           onToggle={toggle}
         />
 
+        <div className="left-panels">
+        {showAspects && aspects.length > 0 && (
+          <div className="panel aspects">
+            <div className="panel-head">
+              <h4>Cross-cutting</h4>
+              {aspectFocus && (
+                <button className="link small" onClick={() => focusAspect(null)}>
+                  clear focus
+                </button>
+              )}
+              <button className="close" onClick={() => setShowAspects(false)}>
+                ✕
+              </button>
+            </div>
+            {aspects.map((a) => (
+              <div key={a.id} className={`aspect-row${aspectFocus === a.id ? ' focused' : ''}`}>
+                <button className="aspect-name" onClick={() => focusAspect(aspectFocus === a.id ? null : a.id)} title={a.description ?? 'Highlight coverage'}>
+                  <HtmlIcon name={a.icon} fallback="layers" size={13} color={a.color} tile />
+                  <span>
+                    {a.name}
+                    <span className="muted small">
+                      {' '}
+                      · {a.members.length} covered
+                      {a.target ? ` → ${ix.el.get(a.target)?.name ?? a.target}` : ''}
+                    </span>
+                    {a.gaps.length > 0 && <span className="gap-count"> {a.gaps.length} gap{a.gaps.length > 1 ? 's' : ''}</span>}
+                  </span>
+                </button>
+                {a.target && (
+                  <label className="small" title="Draw the generated connections">
+                    <input
+                      type="checkbox"
+                      checked={aspectsOn.has(a.id)}
+                      onChange={() =>
+                        setAspectsOn((prev) => {
+                          const s = new Set(prev);
+                          if (s.has(a.id)) s.delete(a.id);
+                          else s.add(a.id);
+                          return s;
+                        })
+                      }
+                    />
+                    flows
+                  </label>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {showLegend && (
           <div className="panel legend">
+            <h4>Element kinds</h4>
+            <div className="kind-grid">
+              {[...new Set(l.elements.map((e) => e.kind))].sort().map((k) => (
+                <div key={k} className="legend-row">
+                  <HtmlIcon name={KIND_ICON[k]} size={12} color={KIND_COLOR[k] ?? '#475569'} tile /> {k}
+                </div>
+              ))}
+            </div>
             <h4>Connection types</h4>
             {ALL_TYPES.map((t) => (
               <label key={t} className="legend-row">
@@ -343,6 +430,7 @@ export function App() {
             <p className="muted small">Double-click a container to collapse / expand. Drag to pan, wheel to zoom.</p>
           </div>
         )}
+        </div>
 
         {showFindings && (
           <div className="panel findings-panel">
@@ -382,10 +470,11 @@ export function App() {
           edges={edgeMap}
           findingsByRef={findingsByRef}
           onFocus={focusOn}
+          onFocusAspect={(id) => focusAspect(id)}
           onClose={() => setSelection(null)}
         />
       </main>
-      <KeyboardShortcuts onFit={() => canvas.current?.fit()} onEscape={() => (setSelection(null), setQuery(''))} />
+      <KeyboardShortcuts onFit={() => canvas.current?.fit()} onEscape={() => (setSelection(null), setQuery(''), setAspectFocus(null))} />
     </div>
   );
 }

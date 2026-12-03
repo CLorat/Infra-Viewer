@@ -1,9 +1,40 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, join, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { analyzeFiles } from './check.ts';
 import type { SourceFile } from './resolve.ts';
-import type { Analysis, Finding } from './types.ts';
+import type { Analysis, ElementSpec, Finding, LandscapeFile, ZoneSpec } from './types.ts';
+
+const MIME: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+
+/**
+ * `icon: icons/fortinet.svg` (relative to the YAML file) is inlined as a data URI so the
+ * viewer – and the static build – work without serving extra files.
+ */
+function inlineIcons(data: LandscapeFile, yamlPath: string, problems: Finding[], file: string) {
+  const fix = (o: { icon?: string; id?: string }) => {
+    const icon = o.icon;
+    if (!icon || /^(data:|https?:)/.test(icon) || !MIME[extname(icon).toLowerCase()]) return;
+    const p = resolve(dirname(yamlPath), icon);
+    if (!existsSync(p)) {
+      problems.push({ severity: 'warning', code: 'missing-icon', message: `icon file "${icon}" of ${o.id} not found`, refs: o.id ? [o.id] : [], file });
+      o.icon = undefined;
+      return;
+    }
+    o.icon = `data:${MIME[extname(p).toLowerCase()]};base64,${readFileSync(p).toString('base64')}`;
+  };
+  const walkEl = (e: ElementSpec) => {
+    fix(e);
+    e.children?.forEach(walkEl);
+  };
+  const walkZone = (z: ZoneSpec) => {
+    fix(z);
+    z.zones?.forEach(walkZone);
+  };
+  data.elements?.forEach(walkEl);
+  data.zones?.forEach(walkZone);
+  data.aspects?.forEach(fix);
+}
 
 export function findYamlFiles(dir: string): string[] {
   const out: string[] = [];
@@ -24,7 +55,9 @@ export function loadLandscape(dir: string): Analysis & { files: string[] } {
   for (const p of paths) {
     const file = relative(process.cwd(), p);
     try {
-      files.push({ file, data: parse(readFileSync(p, 'utf8')) });
+      const data = parse(readFileSync(p, 'utf8')) as LandscapeFile;
+      if (data && typeof data === 'object') inlineIcons(data, p, parseErrors, file);
+      files.push({ file, data });
     } catch (e) {
       parseErrors.push({ severity: 'error', code: 'yaml-syntax', message: (e as Error).message.split('\n')[0], refs: [], file });
     }

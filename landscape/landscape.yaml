@@ -23,6 +23,7 @@ zones:
 
   - id: dc
     name: Datacenter FRA-1
+    icon: building
     trust: medium
     cidrs: [10.0.0.0/16]
     meta: { location: "Frankfurt, Rack row C", operator: in-house }
@@ -31,6 +32,7 @@ zones:
       - { id: app,    name: Application,             vlan: 120, trust: medium,     cidrs: [10.0.120.0/24] }
       - { id: db,     name: Database,                vlan: 130, trust: high,       cidrs: [10.0.130.0/24], microsegmented: true }
       - { id: infra,  name: Infrastructure Services, vlan: 140, trust: high,       cidrs: [10.0.140.0/24] }
+      - { id: sec,    name: Security Operations,     vlan: 180, trust: restricted, cidrs: [10.0.180.0/24] }
       - { id: backup, name: Backup,                  vlan: 150, trust: restricted, cidrs: [10.0.150.0/24] }
       - { id: mgmt,   name: Management,              vlan: 190, trust: restricted, cidrs: [10.0.190.0/24] }
 

@@ -11,6 +11,22 @@ elements:
         type: sync
         encrypted: true
         auth: ldap
+      - to: fs-01:public
+        type: data
+        access: read-write
+        encrypted: true
+        auth: kerberos
+
+  - id: accountant
+    name: Accounting
+    kind: person
+    zone: office
+    connections:
+      - to: fs-01:finance
+        type: data
+        access: read
+        encrypted: true
+        auth: kerberos
 
   - id: admin
     name: Admin / SRE on call
@@ -99,7 +115,7 @@ elements:
     children:
       - id: prometheus
         name: Prometheus
-        kind: service
+        kind: monitoring
         ip: 10.0.190.30
         interfaces:
           - { id: http, port: 9090, app: http, exposure: private }
@@ -114,7 +130,7 @@ elements:
             description: scrape /actuator/prometheus
       - id: grafana
         name: Grafana
-        kind: webapp
+        kind: monitoring
         ip: 10.0.190.31
         interfaces:
           - { id: http, port: 3000, app: http, exposure: internal }

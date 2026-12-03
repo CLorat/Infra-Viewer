@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Cross-cutting concerns: things that touch (almost) every system.
+# Each member gets a generated connection to/from the target, checked against the
+# firewall like any other. Elements matched by `expect` but not covered are gaps.
+# Elements can opt in/out with `aspects: [id]` / `aspects: ["!id"]`.
+
+aspects:
+  - id: soc-logging
+    name: SOC log forwarding
+    description: Every server and network device ships its logs to the SIEM
+    icon: radar
+    color: "#be123c"
+    target: siem:syslog
+    direction: push
+    type: monitoring
+    encrypted: true
+    members: &servers
+      zones: [dc]
+      kinds: [host, firewall, loadbalancer, proxy, mail, directory, fileshare, cluster, backup]
+    expect: *servers
+
+  - id: edr
+    name: EDR agent
+    description: Endpoint detection & response agent reporting to the vendor cloud
+    icon: shield-check
+    color: "#9333ea"
+    target: edr-cloud:https
+    direction: push
+    type: monitoring
+    encrypted: true
+    members:
+      zones: [dc]
+      kinds: [host, directory, fileshare, backup, mail, proxy, loadbalancer]
+      exclude: [esx-01, esx-02]       # no agent possible on ESXi
+    expect:
+      tags: [windows]
+
+  - id: ad-join
+    name: Active Directory domain members
+    icon: key-round
+    color: "#ca8a04"
+    target: dc-01:kerberos
+    direction: push
+    type: auth
+    encrypted: true
+    members: { tags: [windows] }
+    expect: { tags: [windows] }
+
+  - id: node-monitoring
+    name: Infrastructure monitoring
+    description: Prometheus scrapes the node exporter on every server
+    icon: activity
+    color: "#0891b2"
+    target: prometheus
+    direction: pull
+    interface: { id: node-exporter, port: 9100, app: https, exposure: internal }
+    type: monitoring
+    encrypted: true
+    members:
+      zones: [dc]
+      kinds: [host, cluster, directory, fileshare, backup, proxy, mail, loadbalancer, security]
+      exclude: [esx-01, esx-02]       # ESXi is monitored through vCenter
+
+  - id: vm-backup
+    name: Backup
+    description: VM image backups (Veeam) or database-native backups
+    icon: archive
+    color: "#4d7c0f"
+    members:
+      runsOn: [esx-01, esx-02]
+      ids: [orders-db]
+    expect:
+      kinds: [database, fileshare, directory]
+      exclude: [orders-db-replica]

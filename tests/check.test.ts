@@ -135,6 +135,62 @@ describe('policies', () => {
   });
 });
 
+describe('file shares', () => {
+  it('does not flag other shares on the same port as over-broad', () => {
+    const a = run(
+      {
+        elements: [{ id: 'fs', kind: 'fileshare', zone: 'data', ip: '10.0.3.50', interfaces: [{ id: 'finance', port: 445 }, { id: 'public', port: 445 }] }],
+        connections: [{ from: 'api', to: 'fs:finance', access: 'write', encrypted: true }],
+      },
+      [...rules, { id: 'smb', from: 'api', to: 'fs', ports: 445 }],
+    );
+    expect(codes(a)).toEqual([]);
+    expect(a.landscape.connections.find((c) => c.to === 'fs')?.access).toBe('write');
+  });
+});
+
+describe('cross-cutting aspects', () => {
+  const siem = {
+    zones: [{ id: 'sec', trust: 'restricted' as const, cidrs: ['10.0.9.0/24'] }],
+    elements: [
+      { id: 'siem', kind: 'security' as const, zone: 'sec', interfaces: [{ id: 'syslog', port: 6514 }] },
+      { id: 'mon', kind: 'monitoring' as const, zone: 'sec' },
+    ],
+  };
+  it('generates push connections that need firewall rules', () => {
+    const a = run({ ...siem, aspects: [{ id: 'log', target: 'siem:syslog', encrypted: true, members: { zones: ['dmz', 'app'] } }] });
+    const gen = a.landscape.connections.filter((c) => c.aspect === 'log');
+    expect(gen.map((c) => c.from).sort()).toEqual(['api', 'lb']);
+    expect(a.findings.filter((f) => f.code === 'connection-not-allowed')).toHaveLength(2);
+  });
+  it('is satisfied by a zone-wide rule', () => {
+    const a = run({ ...siem, aspects: [{ id: 'log', target: 'siem:syslog', encrypted: true, members: { zones: ['dmz', 'app'] } }] }, [
+      ...rules,
+      { id: 'logs', from: ['dmz', 'app'], to: 'siem', ports: 6514 },
+    ]);
+    expect(codes(a)).toEqual([]);
+  });
+  it('adds the pulled interface to members', () => {
+    const a = run({
+      ...siem,
+      aspects: [{ id: 'node', target: 'mon', direction: 'pull', interface: { id: 'exporter', port: 9100 }, encrypted: true, members: { ids: ['db'] } }],
+    }, [...rules, { id: 'scrape', from: 'mon', to: 'db', ports: 9100 }]);
+    expect(a.landscape.elements.find((e) => e.id === 'db')?.interfaces.map((i) => i.id)).toContain('exporter');
+    expect(codes(a)).toEqual([]);
+  });
+  it('reports gaps and honours opt-in / opt-out', () => {
+    const a = run({
+      ...siem,
+      elements: [...siem.elements, { id: 'legacy', zone: 'app', tags: ['server'], aspects: ['!log'] }, { id: 'special', zone: 'data', aspects: ['log'] }],
+      aspects: [{ id: 'log', members: { tags: ['server'] }, expect: { tags: ['server'] } }],
+    });
+    const asp = a.landscape.aspects[0];
+    expect(asp.members).toEqual(['special']);
+    expect(asp.gaps).toEqual(['legacy']);
+    expect(codes(a)).toContain('aspect-gap');
+  });
+});
+
 describe('model integrity', () => {
   it('reports unknown references and duplicate ids', () => {
     const a = run({ elements: [{ id: 'lb' }, { id: 'x', zone: 'nowhere' }], connections: [{ from: 'x', to: 'ghost' }] });

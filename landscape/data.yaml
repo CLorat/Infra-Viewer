@@ -38,7 +38,8 @@ elements:
     zone: db
     tech: Dell R750, Rocky Linux 9
     ip: 10.0.130.12
-    meta: { rack: C13 }
+    aspects: ["!soc-logging"]   # log agent not rolled out yet – shows up as a gap
+    meta: { rack: C13, note: "SIEM agent pending, ticket SEC-501" }
     children:
       - id: orders-db-replica
         name: Orders DB (replica)

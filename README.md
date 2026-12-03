@@ -6,11 +6,14 @@ A **git-backed model of your infrastructure and application landscape**, with an
 * **How do things talk to each other?** Typed connections (sync, async, data, management, monitoring, backup…) with protocol, port, encryption, auth and data classification.
 * **What is exposed?** Every interface declares its intended exposure (`public`, `partner`, `internal`, `private`).
 * **Are the firewall rules right?** Rules live next to the model. `npm run check` verifies that every needed flow is allowed and that **nothing is opened more than necessary**. It runs in CI on every PR.
+* **Cross-cutting concerns.** SOC/SIEM log forwarding, EDR, AD membership, monitoring and backup are declared once as *aspects*. They generate the connections (checked against the firewall like any other) and report **coverage gaps**.
 * **A zoomable, pannable viewer.** Collapse and expand any container (C4-style zoom levels). An attack-surface mode, check results and a details panel for every element and connection.
 
 It is similar to IcePanel or C4, but the model is plain YAML in your repo and the checks are executable.
 
 ![overview](docs/overview.png)
+
+![detail – icons, interfaces and cross-cutting badges](docs/detail.png)
 
 ## Quick start
 
@@ -57,9 +60,9 @@ elements:
     interfaces:
       - { id: https, port: 443, app: https, exposure: public, endpoint: "shop.example.com → NAT 203.0.113.10" }
   - id: k8s-prod
-    kind: cluster                    # person, external, saas, service, webapp, database, queue, cache,
-    zone: app                        # storage, loadbalancer, gateway, firewall, host, vm, cluster,
-    children:                        # namespace, container, function, system
+    kind: cluster                    # see "Element kinds" below
+    zone: app
+    children:
       - id: checkout-api             # inherits zone "app", runs on k8s-prod
         kind: service
         tech: Kotlin / Spring Boot
@@ -76,7 +79,16 @@ elements:
         links: { repo: https://git.example.com/checkout }
         meta: { anything: you like }  # free metadata, shown in the viewer
 
+  - id: fs-01
+    kind: fileshare
+    zone: infra
+    icon: icons/netapp.svg           # optional: Lucide icon name or image (vendor logo) next to the YAML
+    interfaces:                      # one interface per share – same port is fine
+      - { id: finance, port: 445, app: smb, endpoint: '\\corp.local\finance' }
+      - { id: public,  port: 445, app: smb, endpoint: '\\corp.local\public' }
+
 connections:                         # or declare them centrally
+  - { from: erp, to: fs-01:finance, type: data, access: write, encrypted: true }   # access: read | write | read-write
   - { from: customer, to: reverse-proxy:https, type: sync, encrypted: true }
 
 firewall:                            # first match wins, default deny between zones
@@ -92,7 +104,53 @@ policies:
 
 An element can point to what it runs on with `parent: <id>` or be nested under `children`. It is drawn inside its parent when both are in the same zone. Otherwise (e.g. a DMZ VM on an ESXi host in the management VLAN) it is drawn in its own zone, and the sidebar shows the *runs on* chain.
 
-The example in `landscape/` is an on-premise datacenter: a perimeter and a core firewall, VLANs for DMZ, application, database, infrastructure, backup and management, ESXi hosts with VMs, physical DB servers with replication, an RKE2 Kubernetes cluster, AD, an outbound proxy, a mail relay and Veeam backup. Nothing in the tool is cloud-specific.
+The example in `landscape/` is an on-premise datacenter: a perimeter and a core firewall; VLANs for DMZ, application, database, infrastructure, security operations, backup and management; ESXi hosts with VMs; physical DB servers with replication; an RKE2 Kubernetes cluster; AD; a file server with shares; an outbound proxy; a mail relay; a SIEM; a cloud EDR; and Veeam backup. The cross-cutting concerns are in `landscape/aspects.yaml`. Nothing in the tool is cloud-specific.
+
+### Element kinds and icons
+
+Every kind has its own icon and colour, so you can tell components apart at a glance (the legend lists those used):
+
+`person` `external` `saas` · `service` `webapp` `function` · `database` `queue` `cache` `storage` `fileshare` · `loadbalancer` `gateway` `proxy` `mail` `firewall` `router` `switch` `vpn` · `host` `vm` `cluster` `namespace` `container` `system` · `directory` (AD/LDAP/IdP) `security` (SIEM, scanner, SOC tools) `monitoring` `backup`
+
+Override per element or zone with `icon:`, using any [Lucide](https://lucide.dev/icons) name (`server-cog`, `shield-check` …) or an image path relative to the YAML file. Images are embedded at build time, so vendor logos can live in the repo.
+
+### Cross-cutting concerns (aspects)
+
+Things like the SIEM, EDR, Active Directory, monitoring or backup touch almost every system. Drawing all those lines by hand would bury the diagram, so you declare them once:
+
+```yaml
+aspects:
+  - id: soc-logging
+    name: SOC log forwarding
+    icon: radar
+    color: "#be123c"
+    target: siem:syslog            # element:interface
+    direction: push                # push: member → target · pull: target → member
+    encrypted: true
+    members:                       # selector – all criteria must match
+      zones: [dc]
+      kinds: [host, firewall, loadbalancer, proxy, mail, directory, fileshare, cluster]
+    expect:                        # who *should* be covered → the rest are gaps
+      zones: [dc]
+      kinds: [host, firewall, loadbalancer, proxy, mail, directory, fileshare, cluster]
+
+  - id: node-monitoring
+    target: prometheus
+    direction: pull
+    interface: { id: node-exporter, port: 9100, exposure: internal }   # added to every member
+    members: { zones: [dc], kinds: [host], exclude: [esx-01] }
+
+  - id: vm-backup                  # coverage only – no target, no connections
+    members: { runsOn: [esx-01, esx-02], ids: [orders-db] }
+    expect:  { kinds: [database, fileshare, directory] }
+```
+
+Selectors: `ids`, `kinds`, `zones` (including sub-zones), `tags`, `runsOn` (anywhere below these elements), `exclude`.
+An element can opt in with `aspects: [edr]` or out with `aspects: ["!soc-logging"]`.
+
+* Each member gets a generated connection, so `npm run check` tells you whether the firewall actually lets the logs, agents or scrapes through.
+* Elements matched by `expect` that aren't members are reported as `aspect-gap` (e.g. "pg-02 is not covered by SOC log forwarding").
+* In the viewer, the **Cross-cutting** panel lists every aspect with coverage and gap counts. Clicking one highlights its members and target, marks gaps in red and shows the flows. Every element carries small badges for the aspects it belongs to (a hollow red badge means a gap).
 
 ## What `npm run check` verifies
 
@@ -106,11 +164,12 @@ The example in `landscape/` is an on-premise datacenter: a perimeter and a core 
 | `any-any-rule`, `any-port-rule` | error/warn | Rules without port restriction (error when the source is untrusted) |
 | `unused-rule` | warning | No declared connection needs this rule. Remove it or model the flow |
 | `shadowed-rule` | warning | Everything this rule matches is already handled by earlier rules |
-| `overbroad-rule` | warning | The rule opens other interfaces besides the ones that are used (e.g. a whole zone instead of one host) |
+| `overbroad-rule` | warning | The rule opens other interfaces besides the ones that are used (e.g. a whole zone instead of one host). Interfaces sharing host + port (several SMB shares) count as one |
 | `overbroad-ports` | warning | The port range is wider than the ports actually used |
 | `undeclared-port` | warning | The rule opens a port on an element that declares no interface on it |
 | `unencrypted-crossing`, `encryption-unknown` | warning | Plaintext over a boundary, or encryption undeclared towards untrusted/partner zones |
 | `public-in-trusted-zone` | warning | A public interface sits in a high/restricted zone |
+| `aspect-gap` | warning | An element that should be covered by a cross-cutting aspect (SIEM, EDR, backup …) isn't |
 | `broad-source`, `public-not-reachable`, `no-auth` | info | Hints for tightening the model |
 | `unknown-ref`, `duplicate-id`, `ambiguous-interface`, … | error | Model integrity |
 

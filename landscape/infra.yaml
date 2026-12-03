@@ -4,8 +4,10 @@
 elements:
   - id: dc-01
     name: Domain Controller
-    kind: service
+    kind: directory
     zone: infra
+    parent: esx-01
+    tags: [windows]
     tech: Active Directory, Windows Server 2022
     owner: team-infra
     ip: 10.0.140.10
@@ -14,10 +16,24 @@ elements:
       - { id: dns, protocol: udp, port: 53, app: dns, exposure: internal }
       - { id: kerberos, port: 88, app: kerberos, exposure: internal }
 
+  - id: fs-01
+    name: File Server
+    kind: fileshare
+    zone: infra
+    parent: esx-02
+    tech: Windows Server 2022, DFS
+    owner: team-infra
+    ip: 10.0.140.20
+    tags: [windows]
+    interfaces:
+      - { id: finance, port: 445, app: smb, exposure: internal, endpoint: '\\corp.local\finance' }
+      - { id: public, port: 445, app: smb, exposure: internal, endpoint: '\\corp.local\public' }
+
   - id: veeam
     name: Backup Server
-    kind: host
+    kind: backup
     zone: backup
+    tags: [windows]
     tech: Veeam B&R 12 on Windows Server
     owner: team-infra
     ip: 10.0.150.10

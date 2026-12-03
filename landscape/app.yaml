@@ -117,6 +117,8 @@ elements:
     tech: ERP on Windows Server 2022 (VM)
     owner: team-finance-it
     ip: 10.0.120.50
+    tags: [windows]
+    aspects: [edr]           # opt in explicitly (EDR selector only covers infrastructure kinds)
     interfaces:
       - { id: api, port: 443, app: https, exposure: internal }
     connections:
@@ -124,3 +126,9 @@ elements:
         type: data
         encrypted: false
         description: invoice mails (plain SMTP inside the DC)
+      - to: fs-01:finance
+        type: data
+        access: write
+        encrypted: true
+        auth: kerberos
+        description: exports invoices as PDF (SMB3 encryption)

@@ -1,7 +1,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import { formatPorts } from '../model/net';
-import type { Analysis, Connection, ConnectionType, Element, Zone } from '../model/types';
+import type { Analysis, Aspect, Connection, ConnectionType, Element, Zone } from '../model/types';
 
 // ---------------------------------------------------------------------------
 // Visual tree: zones contain zones and elements, elements contain the elements
@@ -87,6 +87,28 @@ export const NODE_W = 220;
 export const HEADER_H = 46;
 export const ROW_H = 18;
 export const ZONE_HEADER = 34;
+export const BADGE_H = 22;
+
+/** Interfaces drawn on the node (aspect-generated ones are only listed in the sidebar). */
+export const visibleInterfaces = (e: Element) => e.interfaces.filter((i) => !i.aspect);
+
+export interface AspectBadge {
+  aspect: Aspect;
+  gap: boolean;
+}
+
+export function aspectBadges(a: Analysis): Map<string, AspectBadge[]> {
+  const out = new Map<string, AspectBadge[]>();
+  const push = (id: string, b: AspectBadge) => {
+    if (!out.has(id)) out.set(id, []);
+    out.get(id)!.push(b);
+  };
+  for (const asp of a.landscape.aspects ?? []) {
+    asp.members.forEach((m) => push(m, { aspect: asp, gap: false }));
+    asp.gaps.forEach((g) => push(g, { aspect: asp, gap: true }));
+  }
+  return out;
+}
 
 export interface EdgeInfo {
   id: string;
@@ -103,6 +125,8 @@ export interface EdgeInfo {
 export interface ViewState {
   collapsed: Set<string>;
   types: Set<ConnectionType>;
+  /** Cross-cutting aspects whose generated connections are drawn. */
+  aspects: Set<string>;
   direction: 'RIGHT' | 'DOWN';
 }
 
@@ -147,7 +171,7 @@ export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewS
     return z !== undefined ? ranks.get(z) ?? -1 : -1;
   };
   for (const c of a.landscape.connections) {
-    if (!view.types.has(c.type)) continue;
+    if (c.aspect ? !view.aspects.has(c.aspect) : !view.types.has(c.type)) continue;
     if (!tree.has(c.from) || !tree.has(c.to)) continue;
     const s = representative(tree, view.collapsed, c.from);
     const t = representative(tree, view.collapsed, c.to);
@@ -172,11 +196,13 @@ export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewS
 }
 
 export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: ViewState, edges: EdgeInfo[]): Promise<ElkNode> {
+  const badges = aspectBadges(a);
   const toElk = (id: string): ElkNode => {
     const n = tree.get(id)!;
     const isCollapsed = view.collapsed.has(id);
     const showChildren = n.children.length > 0 && !isCollapsed;
-    const ifaces = n.element?.interfaces ?? [];
+    const ifaces = n.element ? visibleInterfaces(n.element) : [];
+    const badgeH = badges.has(id) ? BADGE_H : 0;
     const ports = ifaces.map((i, idx) => ({
       id: `${id}::${i.id}`,
       width: 8,
@@ -204,7 +230,7 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
         id,
         ports,
         layoutOptions: {
-          'elk.padding': `[top=${ZONE_HEADER + 10 + ifaces.length * ROW_H},left=16,bottom=14,right=16]`,
+          'elk.padding': `[top=${ZONE_HEADER + 10 + ifaces.length * ROW_H},left=16,bottom=${14 + badgeH},right=16]`,
           'elk.portConstraints': 'FIXED_POS',
           'elk.nodeSize.minimum': `(${Math.max(220, minW)}, 80)`,
           'elk.nodeSize.constraints': 'MINIMUM_SIZE',
@@ -213,11 +239,12 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
       };
     }
     // leaf (or collapsed container)
-    const titleW = textWidth(n.element?.name ?? n.zone?.name ?? id, 7.5) + 60;
+    const sub = [n.element?.tech ?? n.element?.kind, n.element?.owner].filter(Boolean).join(' · ');
+    const titleW = Math.max(textWidth(n.element?.name ?? n.zone?.name ?? id, 7.5), textWidth(sub, 6.2)) + 70;
     return {
       id,
-      width: Math.max(NODE_W, Math.min(320, titleW)),
-      height: n.kind === 'zone' ? 70 : HEADER_H + ifaces.length * ROW_H + (ifaces.length ? 8 : 6),
+      width: Math.max(NODE_W, Math.min(360, titleW)),
+      height: n.kind === 'zone' ? 70 : HEADER_H + ifaces.length * ROW_H + (ifaces.length ? 8 : 6) + badgeH,
       ports,
       layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
     };

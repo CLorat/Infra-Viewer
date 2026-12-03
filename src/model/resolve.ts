@@ -3,7 +3,11 @@ import type {
   Connection,
   ConnectionSpec,
   Element,
+  Aspect,
+  AspectSpec,
   ElementSpec,
+  InterfaceSpec,
+  SelectorSpec,
   Finding,
   FirewallRule,
   Interface,
@@ -27,6 +31,7 @@ const PROTOCOLS = ['tcp', 'udp', 'icmp', 'any'];
 const KINDS = [
   'person', 'external', 'system', 'service', 'webapp', 'database', 'queue', 'cache', 'storage',
   'loadbalancer', 'gateway', 'firewall', 'host', 'vm', 'cluster', 'namespace', 'container', 'function', 'saas',
+  'fileshare', 'directory', 'security', 'monitoring', 'backup', 'mail', 'proxy', 'router', 'switch', 'vpn',
 ];
 const CONN_TYPES = ['sync', 'async', 'data', 'replication', 'management', 'monitoring', 'auth', 'dns', 'backup'];
 
@@ -50,7 +55,9 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   const connections: Connection[] = [];
   const firewall: FirewallRule[] = [];
   const policies: Policy[] = [];
-  const connSpecs: Array<{ spec: ConnectionSpec; file: string }> = [];
+  const connSpecs: Array<{ spec: ConnectionSpec & { aspect?: string }; file: string }> = [];
+  const aspects: Aspect[] = [];
+  const aspectSpecs: Array<{ spec: AspectSpec; file: string }> = [];
   let title = 'Landscape';
 
   const ids = new Map<string, string>(); // id → "zone"/"element" + file
@@ -85,6 +92,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       id: z.id,
       name: z.name ?? z.id,
       trust: (z.trust as Zone['trust']) ?? 'medium',
+      icon: z.icon,
       cidrs,
       vlan: z.vlan,
       parent: z.parent ?? parent,
@@ -96,42 +104,46 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     for (const child of z.zones ?? []) addZone(child, file, z.id);
   };
 
+  const parseInterface = (i: InterfaceSpec, owner: string, file: string): Interface | undefined => {
+    if (typeof i?.id !== 'string' || !ID_RE.test(i.id)) {
+      err('invalid-id', `element ${owner}: interface with invalid id ${JSON.stringify(i?.id)}`, [owner], file);
+      return undefined;
+    }
+    if (i.exposure && !EXPOSURE.includes(i.exposure)) err('invalid-value', `${owner}:${i.id}: unknown exposure "${i.exposure}"`, [owner], file);
+    if (i.protocol && !PROTOCOLS.includes(i.protocol)) err('invalid-value', `${owner}:${i.id}: unknown protocol "${i.protocol}"`, [owner], file);
+    let ports: Interface['ports'] = [];
+    try {
+      ports = parsePorts(i.port);
+    } catch (x) {
+      err('invalid-port', `${owner}:${i.id}: ${(x as Error).message}`, [owner], file);
+    }
+    return {
+      id: i.id,
+      name: i.name ?? i.id,
+      protocol: i.protocol ?? 'tcp',
+      ports,
+      app: i.app,
+      exposure: i.exposure ?? 'internal',
+      endpoint: i.endpoint,
+      description: i.description,
+      meta: i.meta ?? {},
+    };
+  };
+
   const addElement = (e: ElementSpec, file: string, parent?: string) => {
     if (!claim(e?.id, 'element', file)) return;
     if (e.kind && !KINDS.includes(e.kind)) warn('unknown-kind', `element ${e.id}: unknown kind "${e.kind}"`, [e.id], file);
     const interfaces: Interface[] = [];
     const ifIds = new Set<string>();
     for (const i of e.interfaces ?? []) {
-      if (typeof i?.id !== 'string' || !ID_RE.test(i.id)) {
-        err('invalid-id', `element ${e.id}: interface with invalid id ${JSON.stringify(i?.id)}`, [e.id], file);
+      const parsed = parseInterface(i, e.id, file);
+      if (!parsed) continue;
+      if (ifIds.has(parsed.id)) {
+        err('duplicate-id', `element ${e.id}: duplicate interface "${parsed.id}"`, [e.id], file);
         continue;
       }
-      if (ifIds.has(i.id)) {
-        err('duplicate-id', `element ${e.id}: duplicate interface "${i.id}"`, [e.id], file);
-        continue;
-      }
-      ifIds.add(i.id);
-      if (i.exposure && !EXPOSURE.includes(i.exposure))
-        err('invalid-value', `${e.id}:${i.id}: unknown exposure "${i.exposure}"`, [e.id], file);
-      if (i.protocol && !PROTOCOLS.includes(i.protocol))
-        err('invalid-value', `${e.id}:${i.id}: unknown protocol "${i.protocol}"`, [e.id], file);
-      let ports: Interface['ports'] = [];
-      try {
-        ports = parsePorts(i.port);
-      } catch (x) {
-        err('invalid-port', `${e.id}:${i.id}: ${(x as Error).message}`, [e.id], file);
-      }
-      interfaces.push({
-        id: i.id,
-        name: i.name ?? i.id,
-        protocol: i.protocol ?? 'tcp',
-        ports,
-        app: i.app,
-        exposure: i.exposure ?? 'internal',
-        endpoint: i.endpoint,
-        description: i.description,
-        meta: i.meta ?? {},
-      });
+      ifIds.add(parsed.id);
+      interfaces.push(parsed);
     }
     const ips = asList(e.ip);
     for (const ip of ips) {
@@ -145,6 +157,8 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       id: e.id,
       name: e.name ?? e.id,
       kind: (e.kind as Element['kind']) ?? 'service',
+      icon: e.icon,
+      aspectRefs: asList(e.aspects),
       zone: e.zone,
       parent: e.parent ?? parent,
       tech: e.tech,
@@ -172,6 +186,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     for (const z of data.zones ?? []) addZone(z, file);
     for (const e of data.elements ?? []) addElement(e, file);
     for (const c of data.connections ?? []) connSpecs.push({ spec: c, file });
+    for (const a of data.aspects ?? []) aspectSpecs.push({ spec: a, file });
   }
 
   const zoneById = new Map(zones.map((z) => [z.id, z]));
@@ -217,6 +232,141 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     e.zone = z;
   }
 
+  // Cross-cutting aspects → members, gaps and generated connections
+  const aspectIds = new Set<string>();
+  const ancestorsOf = (id: string) => {
+    const out: string[] = [];
+    let p = elById.get(id)?.parent;
+    while (p && out.length < 64) {
+      out.push(p);
+      p = elById.get(p)?.parent;
+    }
+    return out;
+  };
+  const zoneChainOf = (z: string | undefined) => {
+    const out: string[] = [];
+    while (z && out.length < 64) {
+      out.push(z);
+      z = zoneById.get(z)?.parent;
+    }
+    return out;
+  };
+  const select = (sel: SelectorSpec | undefined, ctx: string, file: string): Set<string> => {
+    const out = new Set<string>();
+    if (!sel) return out;
+    for (const ref of [...asList(sel.ids), ...asList(sel.runsOn), ...asList(sel.exclude)]) {
+      if (!elById.has(ref)) err('unknown-ref', `${ctx}: unknown element "${ref}"`, [], file);
+    }
+    for (const z of asList(sel.zones)) if (!zoneById.has(z)) err('unknown-ref', `${ctx}: unknown zone "${z}"`, [], file);
+    const kinds = asList(sel.kinds);
+    const zonesSel = asList(sel.zones);
+    const tags = asList(sel.tags);
+    const runsOn = asList(sel.runsOn);
+    const hasCriteria = kinds.length + zonesSel.length + tags.length + runsOn.length > 0;
+    for (const e of elements) {
+      const byId = asList(sel.ids).includes(e.id);
+      const byCriteria =
+        hasCriteria &&
+        (!kinds.length || kinds.includes(e.kind)) &&
+        (!zonesSel.length || zoneChainOf(e.zone).some((z) => zonesSel.includes(z))) &&
+        (!tags.length || e.tags.some((t) => tags.includes(t))) &&
+        (!runsOn.length || ancestorsOf(e.id).some((a) => runsOn.includes(a)));
+      if ((byId || byCriteria) && !asList(sel.exclude).includes(e.id)) out.add(e.id);
+    }
+    return out;
+  };
+  for (const { spec: a, file } of aspectSpecs) {
+    const id = String(a?.id ?? '');
+    if (!ID_RE.test(id) || aspectIds.has(id)) {
+      err(aspectIds.has(id) ? 'duplicate-id' : 'invalid-id', `aspect with invalid or duplicate id ${JSON.stringify(a?.id)}`, [], file);
+      continue;
+    }
+    aspectIds.add(id);
+    const ctx = `aspect ${id}`;
+    const direction = a.direction ?? 'push';
+    const [targetEl, targetIf] = a.target ? String(a.target).split(':') : [];
+    if (targetEl && !elById.has(targetEl)) {
+      err('unknown-ref', `${ctx}: unknown target "${targetEl}"`, [], file);
+      continue;
+    }
+    const members = select(a.members, ctx, file);
+    for (const e of elements) {
+      if (e.aspectRefs.includes(id)) members.add(e.id);
+      if (e.aspectRefs.includes('!' + id)) members.delete(e.id);
+    }
+    const expected = select(a.expect, ctx, file);
+    // the target itself (and whatever it runs on / runs on it) does not talk to itself
+    if (targetEl) {
+      for (const set of [members, expected]) {
+        set.delete(targetEl);
+        ancestorsOf(targetEl).forEach((x) => set.delete(x));
+        for (const m of [...set]) if (ancestorsOf(m).includes(targetEl)) set.delete(m);
+      }
+    }
+    const gaps = [...expected].filter((x) => !members.has(x));
+    const aspect: Aspect = {
+      id,
+      name: a.name ?? id,
+      description: a.description,
+      icon: a.icon,
+      color: a.color ?? '#475569',
+      target: targetEl,
+      targetInterface: targetIf,
+      direction,
+      type: a.type ?? (direction === 'pull' ? 'monitoring' : 'monitoring'),
+      members: [...members],
+      expected: [...expected],
+      gaps,
+      severity: a.severity ?? 'warning',
+      source: { file },
+    };
+    aspects.push(aspect);
+    for (const g of gaps) {
+      findings.push({
+        severity: aspect.severity,
+        code: 'aspect-gap',
+        message: `${g} is not covered by "${aspect.name}"`,
+        refs: [g, 'aspect:' + id],
+        file: elById.get(g)?.source.file ?? file,
+      });
+    }
+    if (!targetEl) continue;
+    let pulledIf: Interface | undefined;
+    if (direction === 'pull') {
+      if (!a.interface) {
+        err('invalid-aspect', `${ctx}: pull aspects need an "interface" that is added to every member`, [], file);
+        continue;
+      }
+      pulledIf = parseInterface(a.interface, `aspect ${id}`, file);
+      if (!pulledIf) continue;
+    } else if (targetIf && !elById.get(targetEl)!.interfaces.some((i) => i.id === targetIf)) {
+      err('unknown-ref', `${ctx}: ${targetEl} has no interface "${targetIf}"`, [], file);
+      continue;
+    }
+    for (const m of members) {
+      const el = elById.get(m)!;
+      if (pulledIf) {
+        if (!el.interfaces.some((i) => i.id === pulledIf!.id)) el.interfaces.push({ ...pulledIf, aspect: id });
+        connSpecs.push({
+          spec: { id: `${id}:${m}`, from: targetEl, to: `${m}:${pulledIf.id}`, type: aspect.type, encrypted: a.encrypted, auth: a.auth, aspect: id },
+          file,
+        });
+      } else {
+        connSpecs.push({
+          spec: { id: `${id}:${m}`, from: m, to: a.target!, type: aspect.type, encrypted: a.encrypted, auth: a.auth, aspect: id },
+          file,
+        });
+      }
+    }
+  }
+
+  for (const e of elements) {
+    for (const ref of e.aspectRefs) {
+      if (!aspectIds.has(ref.replace(/^!/, '')))
+        warn('unknown-ref', `element ${e.id}: unknown aspect "${ref.replace(/^!/, '')}"`, [e.id], e.source.file);
+    }
+  }
+
   // Connections
   let autoId = 0;
   for (const { spec: c, file } of connSpecs) {
@@ -241,9 +391,9 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
         err('unknown-ref', `connection ${id}: element ${to} has no interface "${ifId}"`, [from, to], file);
         continue;
       }
-    } else if (target.interfaces.length === 1 && c.port === undefined) {
-      iface = target.interfaces[0];
-    } else if (target.interfaces.length > 1 && c.port === undefined) {
+    } else if (target.interfaces.filter((i) => !i.aspect).length === 1 && c.port === undefined) {
+      iface = target.interfaces.find((i) => !i.aspect);
+    } else if (target.interfaces.filter((i) => !i.aspect).length > 1 && c.port === undefined) {
       err('ambiguous-interface', `connection ${id}: ${to} has several interfaces – use "${to}:<interface>"`, [from, to], file);
       continue;
     }
@@ -266,10 +416,12 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       app: c.app ?? iface?.app,
       encrypted: c.encrypted,
       auth: c.auth,
+      access: c.access,
       description: c.description,
       data: asList(c.data),
       meta: c.meta ?? {},
       source: { file },
+      aspect: c.aspect,
     });
   }
   const connIds = new Set<string>();
@@ -358,5 +510,5 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     }
   }
 
-  return { landscape: { title, zones, elements, connections, firewall, policies }, findings };
+  return { landscape: { title, zones, elements, connections, firewall, policies, aspects }, findings };
 }

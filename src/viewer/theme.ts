@@ -47,28 +47,6 @@ export const EXPOSURE_STYLE: Record<Exposure, { color: string; label: string; ic
   private: { color: '#64748b', label: 'private', icon: '🔒' },
 };
 
-export const KIND_ICON: Record<ElementKind, string> = {
-  person: '👤',
-  external: '🏛',
-  system: '🧩',
-  service: '⚙️',
-  webapp: '🖥',
-  database: '🛢',
-  queue: '📨',
-  cache: '⚡',
-  storage: '🗄',
-  loadbalancer: '⚖️',
-  gateway: '🚪',
-  firewall: '🧱',
-  host: '🖧',
-  vm: '💻',
-  cluster: '☸️',
-  namespace: '📦',
-  container: '🐳',
-  function: 'λ',
-  saas: '☁️',
-};
-
 export const KIND_COLOR: Partial<Record<ElementKind, string>> = {
   person: '#0f766e',
   external: '#78716c',
@@ -83,6 +61,22 @@ export const KIND_COLOR: Partial<Record<ElementKind, string>> = {
   webapp: '#2563eb',
   service: '#2563eb',
   function: '#2563eb',
+  host: '#334155',
+  vm: '#475569',
+  cluster: '#0369a1',
+  namespace: '#0284c7',
+  container: '#0284c7',
+  system: '#475569',
+  fileshare: '#b45309',
+  directory: '#ca8a04',
+  security: '#be123c',
+  monitoring: '#0891b2',
+  backup: '#4d7c0f',
+  mail: '#0f766e',
+  proxy: '#ea580c',
+  router: '#334155',
+  switch: '#334155',
+  vpn: '#9333ea',
 };
 
 export const SEVERITY_COLOR = { error: '#dc2626', warning: '#d97706', info: '#0284c7' } as const;

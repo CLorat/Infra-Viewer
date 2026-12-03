@@ -35,3 +35,14 @@ firewall:
   - { id: c-310, device: fw-core, from: bastion, to: k8s-prod, ports: 6443 }
   - { id: c-320, device: fw-core, from: monitoring, to: app, ports: "8080-8443" }
   - { id: c-330, device: fw-core, from: veeam, to: vcenter, ports: 443 }
+
+  # --- File shares ---------------------------------------------------------
+  - { id: c-140, device: fw-core, from: erp, to: fs-01, ports: 445 }
+  - { id: c-141, device: fw-core, from: office, to: fs-01, ports: 445 }
+
+  # --- Cross-cutting: SOC, EDR, AD, monitoring -----------------------------
+  - { id: c-600, device: fw-core, from: dc, to: siem, ports: 6514, comment: log forwarding }
+  - { id: c-601, device: fw-core, from: office, to: siem, ports: 443, comment: SOC analysts }
+  - { id: p-300, device: fw-perimeter, from: dc, to: edr-cloud, ports: 443, comment: EDR agents → vendor cloud }
+  - { id: c-610, device: fw-core, from: [erp, veeam], to: dc-01, ports: 88, comment: Kerberos for domain members }
+  - { id: c-620, device: fw-core, from: prometheus, to: dc, ports: 9100, comment: node exporter scraping }

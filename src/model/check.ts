@@ -240,6 +240,8 @@ export function analyze(landscape: Landscape, initial: Finding[] = []): Analysis
     // Interfaces this rule opens up
     const opened: Array<{ el: Element; iface: Interface }> = [];
     for (const el of dstEls) {
+      // traffic from sources in the same (unfiltered) zone never passes this firewall rule
+      if (srcEls.length > 0 && !r.from.some((ep) => ep === 'any' || isCidrLike(ep)) && !srcEls.some((s) => filtered(s, el))) continue;
       for (const iface of el.interfaces) {
         if (!protoMatch(r.protocol, iface.protocol) && iface.protocol !== 'any') continue;
         if (!portsOverlap(r.ports, iface.ports)) continue;
@@ -277,11 +279,17 @@ export function analyze(landscape: Landscape, initial: Finding[] = []): Analysis
 
     if (used.length > 0) {
       // Destinations / ports opened but never used
-      const usedTargets = new Set(used.map((cid) => {
-        const c = connections.find((x) => x.id === cid)!;
-        return `${c.to}:${c.toInterface ?? ''}`;
-      }));
-      const extra = opened.filter(({ el, iface }) => !usedTargets.has(`${el.id}:${iface.id}`)).map(({ el, iface }) => `${el.id}:${iface.id}`);
+      // A firewall only sees host + protocol + port: interfaces sharing those (e.g. several
+      // SMB shares on one file server) are indistinguishable, so using one "uses" all of them.
+      const socket = (elId: string, i: Interface) => `${elId}|${i.protocol}|${formatPorts(i.ports)}`;
+      const usedSockets = new Set(
+        used.flatMap((cid) => {
+          const c = connections.find((x) => x.id === cid)!;
+          const i = ifaceOf(c);
+          return i ? [socket(c.to, i)] : [];
+        }),
+      );
+      const extra = opened.filter(({ el, iface }) => !usedSockets.has(socket(el.id, iface))).map(({ el, iface }) => `${el.id}:${iface.id}`);
       if (extra.length) {
         add('warning', 'overbroad-rule', `firewall rule ${r.id} also opens ${extra.join(', ')} which no declared connection needs`, [r.id, ...extra.map((x) => x.split(':')[0])], r.source.file);
       }

@@ -2,8 +2,9 @@ import type { ElkEdgeSection, ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { formatPorts } from '../model/net';
 import type { Analysis, Severity } from '../model/types';
-import { absoluteBoxes, countDescendants, HEADER_H, ROOT, ROW_H, ZONE_HEADER, type EdgeInfo, type TreeNode } from './graph';
-import { CONNECTION_COLORS, CONNECTION_DASH, EXPOSURE_STYLE, KIND_COLOR, KIND_ICON, SEVERITY_COLOR, TRUST_STYLE } from './theme';
+import { absoluteBoxes, BADGE_H, countDescendants, HEADER_H, ROOT, ROW_H, visibleInterfaces, ZONE_HEADER, type AspectBadge, type EdgeInfo, type TreeNode } from './graph';
+import { IconTile, KIND_ICON, SvgIcon, TRUST_ICON } from './icons';
+import { CONNECTION_COLORS, CONNECTION_DASH, EXPOSURE_STYLE, KIND_COLOR, SEVERITY_COLOR, TRUST_STYLE } from './theme';
 
 export type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null;
 
@@ -33,6 +34,7 @@ interface Props {
   selection: Selection;
   emphasis: Emphasis;
   severityByRef: Map<string, { error: number; warning: number; info: number }>;
+  badges: Map<string, AspectBadge[]>;
   onSelect(sel: Selection): void;
   onToggle(id: string): void;
 }
@@ -40,7 +42,7 @@ interface Props {
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref) {
-  const { analysis, tree, layout, edges, collapsed, selection, emphasis, severityByRef, onSelect, onToggle } = props;
+  const { analysis, tree, layout, edges, collapsed, selection, emphasis, severityByRef, badges: aspectBadges, onSelect, onToggle } = props;
   const wrap = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [t, setT] = useState({ x: 0, y: 0, k: 1 });
@@ -172,8 +174,8 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
           <g key={n.id} {...common} className={`${common.className} zone`}>
             <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 1.5} strokeDasharray="8 5" />
             <g className="zone-header">
-              <text x={16} y={24} className="zone-title" fill={st.stroke}>
-                {z.trust === 'untrusted' ? '🌍 ' : '🛡 '}
+              <SvgIcon name={z.icon} fallback={TRUST_ICON[z.trust]} x={14} y={10} size={18} color={st.stroke} />
+              <text x={38} y={24} className="zone-title" fill={st.stroke}>
                 {z.name}
                 {z.vlan ? ` · VLAN ${z.vlan}` : ''}
               </text>
@@ -191,8 +193,9 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       return (
         <g key={n.id} {...common}>
           <rect width={w} height={h} rx={14} fill={st.fill} stroke={st.stroke} strokeWidth={isSel ? 3 : 2} strokeDasharray="8 5" />
-          <text x={16} y={28} className="zone-title" fill={st.stroke}>
-            🛡 {z.name}
+          <SvgIcon name={z.icon} fallback={TRUST_ICON[z.trust]} x={14} y={14} size={18} color={st.stroke} />
+          <text x={38} y={28} className="zone-title" fill={st.stroke}>
+            {z.name}
             {z.vlan ? ` · VLAN ${z.vlan}` : ''}
           </text>
           <text x={16} y={50} className="zone-sub" fill={st.stroke}>
@@ -206,7 +209,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     const e = info.element!;
     const color = KIND_COLOR[e.kind] ?? '#475569';
     const ifaceY0 = expanded ? ZONE_HEADER + 4 : HEADER_H;
-    const ifaces = e.interfaces.map((i, idx) => {
+    const ifaces = visibleInterfaces(e).map((i, idx) => {
       const ex = EXPOSURE_STYLE[i.exposure];
       const y = ifaceY0 + idx * ROW_H;
       const isExposed = exposed[e.id]?.interfaces.includes(i.id);
@@ -224,6 +227,15 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
         </g>
       );
     });
+    const aspectRow = (aspectBadges.get(e.id) ?? []).map((b, i) => (
+      <g key={b.aspect.id} transform={`translate(${14 + i * 22}, ${h - BADGE_H / 2 - 3})`} className={`aspect-badge${b.gap ? ' gap' : ''}`}>
+        <title>
+          {b.gap ? `Gap: should be covered by “${b.aspect.name}” but is not` : b.aspect.name}
+        </title>
+        <circle r={9} fill={b.gap ? '#fff' : b.aspect.color} stroke={b.gap ? SEVERITY_COLOR.error : 'none'} strokeWidth={1.5} strokeDasharray={b.gap ? '3 2' : undefined} />
+        <SvgIcon name={b.aspect.icon} fallback="layers" x={-6} y={-6} size={12} color={b.gap ? SEVERITY_COLOR.error : '#fff'} />
+      </g>
+    ));
     const badges = (
       <g transform={`translate(${w - 8}, -8)`}>
         {sev && (sev.error || sev.warning) ? (
@@ -257,14 +269,16 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       return (
         <g key={n.id} {...common} className={`${common.className} container`}>
           <rect width={w} height={h} rx={10} fill="rgba(255,255,255,0.72)" stroke={color} strokeWidth={isSel ? 3 : 1.2} />
-          <text x={14} y={22} className="container-title">
-            {KIND_ICON[e.kind]} {e.name}
+          <IconTile name={e.icon} fallback={KIND_ICON[e.kind]} x={10} y={6} size={22} color={color} />
+          <text x={40} y={22} className="container-title">
+            {e.name}
           </text>
           <text x={w - 34} y={22} textAnchor="end" className="node-sub">
             {[e.kind, e.tech].filter(Boolean).join(' · ')}
           </text>
           <ToggleButton x={w - 14} y={16} expanded onClick={click(() => onToggle(n.id))} />
           {ifaces}
+          {aspectRow}
           {badges}
           {children}
         </g>
@@ -275,13 +289,15 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       <g key={n.id} {...common} className={`${common.className} leaf`}>
         <rect width={w} height={h} rx={8} className="leaf-bg" stroke={isSel ? '#0f172a' : color} strokeWidth={isSel ? 2.5 : 1.2} />
         <rect width={5} height={h} rx={2} fill={color} />
-        <text x={14} y={20} className="node-title">
-          {KIND_ICON[e.kind]} {e.name}
+        <IconTile name={e.icon} fallback={KIND_ICON[e.kind]} x={11} y={8} size={30} color={color} />
+        <text x={50} y={21} className="node-title">
+          {e.name}
         </text>
-        <text x={14} y={37} className="node-sub">
+        <text x={50} y={37} className="node-sub">
           {[e.tech ?? e.kind, e.owner].filter(Boolean).join(' · ')}
         </text>
         {ifaces}
+        {aspectRow}
         {hidden > 0 && (
           <g onClick={click(() => onToggle(n.id))} className="expander">
             <rect x={w - 46} y={h - 22} width={40} height={16} rx={8} fill="#e2e8f0" />

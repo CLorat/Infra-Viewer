@@ -45,7 +45,7 @@ main { position: relative; flex: 1; overflow: hidden; }
 .node.leaf.dim { opacity: 0.18; }
 .node.container.dim > rect, .node.container.dim > text,
 .node.zone.dim > rect, .node.zone.dim > .zone-header { opacity: 0.3; }
-.node.hot .leaf-bg { stroke: var(--danger) !important; stroke-width: 2.5px !important; }
+.node.hot .leaf-bg, .node.container.hot > rect:first-child { stroke: var(--danger) !important; stroke-width: 2.5px !important; stroke-dasharray: 6 3; }
 .node.selected .leaf-bg { stroke-width: 3px; }
 .zone-title { font-weight: 700; font-size: 14px; }
 .zone-sub { font-size: 11.5px; opacity: 0.85; }
@@ -75,7 +75,7 @@ main { position: relative; flex: 1; overflow: hidden; }
   box-shadow: 0 6px 24px rgba(15, 23, 42, 0.1); padding: 10px 12px; z-index: 3;
 }
 .panel h4 { margin: 8px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.legend { left: 12px; top: 36px; width: 290px; max-height: calc(100% - 60px); overflow: auto; }
+.legend { }
 .legend-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .swatch.zone { border: 1.5px dashed; }
@@ -115,3 +115,21 @@ main { position: relative; flex: 1; overflow: hidden; }
 .tbl { width: 100%; border-collapse: collapse; }
 .tbl td { border-top: 1px solid #f1f5f9; padding: 5px 4px; vertical-align: top; }
 .conn { border-left: 3px solid; padding: 6px 8px; margin: 6px 0; background: #f8fafc; border-radius: 0 6px 6px 0; line-height: 1.5; }
+
+/* ---------------------------------------------------------------- icons & aspects */
+.html-tile { display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; vertical-align: middle; flex: 0 0 auto; }
+.sidebar h2.with-tile { display: flex; align-items: center; gap: 8px; }
+.left-panels { position: absolute; left: 12px; top: 36px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100% - 60px); overflow: auto; z-index: 3; width: 330px; }
+.left-panels .panel { position: static; width: auto; max-height: none; }
+.aspect-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.aspect-row.focused { background: #f1f5f9; border-radius: 6px; }
+.aspect-name { flex: 1; display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: none; padding: 3px 4px; }
+.aspect-name:hover { background: #f8fafc; }
+.gap-count { color: var(--danger); font-weight: 600; font-size: 11px; }
+.aspect-line { padding: 3px 0; }
+.aspect-line .link { display: inline-flex; align-items: center; gap: 6px; }
+.ok-text { color: #15803d; }
+.kind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.aspect-badge.gap { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+.lod-low .icon-tile { transform-box: fill-box; }

@@ -6,161 +6,634 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "title": { "type": "string" },
-    "zones": { "type": "array", "items": { "$ref": "#/definitions/zone" } },
-    "elements": { "type": "array", "items": { "$ref": "#/definitions/element" } },
-    "connections": { "type": "array", "items": { "$ref": "#/definitions/connection" } },
-    "firewall": { "type": "array", "items": { "$ref": "#/definitions/firewallRule" } },
-    "policies": { "type": "array", "items": { "$ref": "#/definitions/policy" } }
+    "title": {
+      "type": "string"
+    },
+    "zones": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/zone"
+      }
+    },
+    "elements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/element"
+      }
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/connection"
+      }
+    },
+    "firewall": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/firewallRule"
+      }
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/policy"
+      }
+    },
+    "aspects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/aspect"
+      }
+    }
   },
   "definitions": {
-    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$" },
-    "meta": { "type": "object", "description": "Free-form metadata (shown in the viewer)." },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    },
+    "meta": {
+      "type": "object",
+      "description": "Free-form metadata (shown in the viewer)."
+    },
     "ports": {
       "description": "Port, list of ports or range like \"8000-8100\". Omit for any port.",
       "oneOf": [
-        { "type": "integer", "minimum": 0, "maximum": 65535 },
-        { "type": "string" },
-        { "type": "array", "items": { "oneOf": [{ "type": "integer" }, { "type": "string" }] } }
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
       ]
     },
     "endpoints": {
-      "description": "zone id | element id | CIDR | \"any\" – or a list of those",
-      "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }]
+      "description": "zone id | element id | CIDR | \"any\" \u2013 or a list of those",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
     },
-    "protocol": { "enum": ["tcp", "udp", "icmp", "any"] },
-    "trust": { "enum": ["untrusted", "partner", "low", "medium", "high", "restricted"] },
+    "protocol": {
+      "enum": [
+        "tcp",
+        "udp",
+        "icmp",
+        "any"
+      ]
+    },
+    "trust": {
+      "enum": [
+        "untrusted",
+        "partner",
+        "low",
+        "medium",
+        "high",
+        "restricted"
+      ]
+    },
     "exposure": {
-      "enum": ["public", "partner", "internal", "private"],
-      "description": "public: internet · partner: partner zones and better · internal: own zones · private: same zone only"
+      "enum": [
+        "public",
+        "partner",
+        "internal",
+        "private"
+      ],
+      "description": "public: internet \u00b7 partner: partner zones and better \u00b7 internal: own zones \u00b7 private: same zone only"
     },
     "kind": {
-      "enum": ["person", "external", "system", "service", "webapp", "database", "queue", "cache", "storage", "loadbalancer", "gateway", "firewall", "host", "vm", "cluster", "namespace", "container", "function", "saas"]
+      "enum": [
+        "person",
+        "external",
+        "system",
+        "service",
+        "webapp",
+        "database",
+        "queue",
+        "cache",
+        "storage",
+        "loadbalancer",
+        "gateway",
+        "firewall",
+        "host",
+        "vm",
+        "cluster",
+        "namespace",
+        "container",
+        "function",
+        "saas",
+        "fileshare",
+        "directory",
+        "security",
+        "monitoring",
+        "backup",
+        "mail",
+        "proxy",
+        "router",
+        "switch",
+        "vpn"
+      ]
     },
     "connectionType": {
-      "enum": ["sync", "async", "data", "replication", "management", "monitoring", "auth", "dns", "backup"]
+      "enum": [
+        "sync",
+        "async",
+        "data",
+        "replication",
+        "management",
+        "monitoring",
+        "auth",
+        "dns",
+        "backup"
+      ]
     },
-    "severity": { "enum": ["error", "warning", "info"] },
+    "severity": {
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
     "zone": {
       "type": "object",
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/definitions/id" },
-        "name": { "type": "string" },
-        "trust": { "$ref": "#/definitions/trust" },
-        "cidrs": { "type": "array", "items": { "type": "string" } },
-        "vlan": { "type": "integer", "minimum": 1, "maximum": 4094 },
-        "parent": { "type": "string" },
-        "zones": { "type": "array", "items": { "$ref": "#/definitions/zone" } },
-        "microsegmented": { "type": "boolean", "description": "Also filter traffic inside this zone." },
-        "description": { "type": "string" },
-        "meta": { "$ref": "#/definitions/meta" }
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "trust": {
+          "$ref": "#/definitions/trust"
+        },
+        "cidrs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "vlan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4094
+        },
+        "parent": {
+          "type": "string"
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/zone"
+          }
+        },
+        "microsegmented": {
+          "type": "boolean",
+          "description": "Also filter traffic inside this zone."
+        },
+        "description": {
+          "type": "string"
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        },
+        "icon": {
+          "$ref": "#/definitions/icon"
+        }
       }
     },
     "interface": {
       "type": "object",
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/definitions/id" },
-        "name": { "type": "string" },
-        "protocol": { "$ref": "#/definitions/protocol" },
-        "port": { "$ref": "#/definitions/ports" },
-        "app": { "type": "string", "description": "Application protocol: https, grpc, postgres, ssh, ..." },
-        "exposure": { "$ref": "#/definitions/exposure" },
-        "endpoint": { "type": "string", "description": "Public URL / DNS name" },
-        "description": { "type": "string" },
-        "meta": { "$ref": "#/definitions/meta" }
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "protocol": {
+          "$ref": "#/definitions/protocol"
+        },
+        "port": {
+          "$ref": "#/definitions/ports"
+        },
+        "app": {
+          "type": "string",
+          "description": "Application protocol: https, grpc, postgres, ssh, ..."
+        },
+        "exposure": {
+          "$ref": "#/definitions/exposure"
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Public URL / DNS name"
+        },
+        "description": {
+          "type": "string"
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        }
       }
     },
     "connectionBody": {
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "from": { "type": "string" },
-        "to": { "type": "string", "description": "element or element:interface" },
-        "type": { "$ref": "#/definitions/connectionType" },
-        "protocol": { "$ref": "#/definitions/protocol" },
-        "port": { "oneOf": [{ "type": "integer" }, { "type": "string" }] },
-        "app": { "type": "string" },
-        "encrypted": { "type": "boolean" },
-        "auth": { "type": "string", "description": "mtls, oidc, api-key, password, ssh-key, ..." },
-        "description": { "type": "string" },
-        "data": { "type": "array", "items": { "type": "string" }, "description": "Data classes on this connection (pii, payment, ...)" },
-        "meta": { "$ref": "#/definitions/meta" }
+        "id": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string",
+          "description": "element or element:interface"
+        },
+        "type": {
+          "$ref": "#/definitions/connectionType"
+        },
+        "protocol": {
+          "$ref": "#/definitions/protocol"
+        },
+        "port": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "app": {
+          "type": "string"
+        },
+        "encrypted": {
+          "type": "boolean"
+        },
+        "auth": {
+          "type": "string",
+          "description": "mtls, oidc, api-key, password, ssh-key, ..."
+        },
+        "description": {
+          "type": "string"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Data classes on this connection (pii, payment, ...)"
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        },
+        "access": {
+          "enum": [
+            "read",
+            "write",
+            "read-write"
+          ]
+        }
       }
     },
     "connection": {
-      "allOf": [{ "$ref": "#/definitions/connectionBody" }, { "required": ["from", "to"] }]
+      "allOf": [
+        {
+          "$ref": "#/definitions/connectionBody"
+        },
+        {
+          "required": [
+            "from",
+            "to"
+          ]
+        }
+      ]
     },
     "inlineConnection": {
-      "allOf": [{ "$ref": "#/definitions/connectionBody" }, { "required": ["to"] }]
+      "allOf": [
+        {
+          "$ref": "#/definitions/connectionBody"
+        },
+        {
+          "required": [
+            "to"
+          ]
+        }
+      ]
     },
     "element": {
       "type": "object",
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/definitions/id" },
-        "name": { "type": "string" },
-        "kind": { "$ref": "#/definitions/kind" },
-        "zone": { "type": "string", "description": "Network zone. Inherited from parent when omitted." },
-        "parent": { "type": "string", "description": "Element this runs on / belongs to." },
-        "tech": { "type": "string" },
-        "owner": { "type": "string" },
-        "description": { "type": "string" },
-        "ip": { "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
-        "tags": { "type": "array", "items": { "type": "string" } },
-        "interfaces": { "type": "array", "items": { "$ref": "#/definitions/interface" } },
-        "children": { "type": "array", "items": { "$ref": "#/definitions/element" } },
-        "connections": { "type": "array", "items": { "$ref": "#/definitions/inlineConnection" } },
-        "links": { "type": "object", "additionalProperties": { "type": "string" } },
-        "meta": { "$ref": "#/definitions/meta" }
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/kind"
+        },
+        "zone": {
+          "type": "string",
+          "description": "Network zone. Inherited from parent when omitted."
+        },
+        "parent": {
+          "type": "string",
+          "description": "Element this runs on / belongs to."
+        },
+        "tech": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "ip": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/interface"
+          }
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/element"
+          }
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/inlineConnection"
+          }
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        },
+        "icon": {
+          "$ref": "#/definitions/icon"
+        },
+        "aspects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Opt in to aspects (\"soc-logging\") or out of them (\"!soc-logging\")"
+        }
       }
     },
     "firewallRule": {
       "type": "object",
-      "required": ["id", "from", "to"],
+      "required": [
+        "id",
+        "from",
+        "to"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/definitions/id" },
-        "device": { "type": "string" },
-        "from": { "$ref": "#/definitions/endpoints" },
-        "to": { "$ref": "#/definitions/endpoints" },
-        "protocol": { "$ref": "#/definitions/protocol" },
-        "ports": { "$ref": "#/definitions/ports" },
-        "action": { "enum": ["allow", "deny"] },
-        "comment": { "type": "string" },
-        "ticket": { "type": "string" },
-        "meta": { "$ref": "#/definitions/meta" }
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "device": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/definitions/endpoints"
+        },
+        "to": {
+          "$ref": "#/definitions/endpoints"
+        },
+        "protocol": {
+          "$ref": "#/definitions/protocol"
+        },
+        "ports": {
+          "$ref": "#/definitions/ports"
+        },
+        "action": {
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "comment": {
+          "type": "string"
+        },
+        "ticket": {
+          "type": "string"
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        }
       }
     },
     "policy": {
       "type": "object",
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/definitions/id" },
-        "description": { "type": "string" },
-        "severity": { "$ref": "#/definitions/severity" },
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "description": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/severity"
+        },
         "deny": {
           "type": "object",
-          "required": ["from", "to"],
+          "required": [
+            "from",
+            "to"
+          ],
           "additionalProperties": false,
           "properties": {
-            "from": { "$ref": "#/definitions/endpoints" },
-            "to": { "$ref": "#/definitions/endpoints" },
-            "ports": { "$ref": "#/definitions/ports" }
+            "from": {
+              "$ref": "#/definitions/endpoints"
+            },
+            "to": {
+              "$ref": "#/definitions/endpoints"
+            },
+            "ports": {
+              "$ref": "#/definitions/ports"
+            }
           }
         },
         "requireEncryption": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "from": { "$ref": "#/definitions/endpoints" },
-            "to": { "$ref": "#/definitions/endpoints" }
+            "from": {
+              "$ref": "#/definitions/endpoints"
+            },
+            "to": {
+              "$ref": "#/definitions/endpoints"
+            }
           }
+        }
+      }
+    },
+    "icon": {
+      "type": "string",
+      "description": "Lucide icon name (https://lucide.dev/icons, e.g. \"server-cog\") or an image path relative to this file (e.g. icons/fortinet.svg)"
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/kind"
+          }
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runsOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "elements running (anywhere) below these"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "aspect": {
+      "type": "object",
+      "required": [
+        "id",
+        "members"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "icon": {
+          "$ref": "#/definitions/icon"
+        },
+        "color": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "description": "element:interface the members talk to (push) or that talks to them (pull). Omit for coverage-only aspects."
+        },
+        "direction": {
+          "enum": [
+            "push",
+            "pull"
+          ]
+        },
+        "interface": {
+          "$ref": "#/definitions/interface"
+        },
+        "type": {
+          "$ref": "#/definitions/connectionType"
+        },
+        "encrypted": {
+          "type": "boolean"
+        },
+        "auth": {
+          "type": "string"
+        },
+        "members": {
+          "$ref": "#/definitions/selector"
+        },
+        "expect": {
+          "$ref": "#/definitions/selector"
+        },
+        "severity": {
+          "$ref": "#/definitions/severity"
         }
       }
     }

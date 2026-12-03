@@ -74,7 +74,7 @@ elements:
 
   - id: web-proxy
     name: Outbound Web Proxy
-    kind: gateway
+    kind: proxy
     zone: dmz
     parent: esx-02
     tech: Squid 6 (VM)
@@ -90,7 +90,7 @@ elements:
 
   - id: mail-relay
     name: Mail Relay
-    kind: gateway
+    kind: mail
     zone: dmz
     parent: esx-02
     tech: Postfix (VM)
