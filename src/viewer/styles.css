@@ -165,3 +165,9 @@ main { position: relative; flex: 1; overflow: hidden; }
 .ops-panel h4 { margin-top: 10px; }
 .ops-panel a { color: var(--accent); text-decoration: none; }
 .live-pill { font-size: 11px; }
+
+.sys-ctl { display: inline-flex; gap: 2px; margin-left: 4px; flex: 0 0 auto; }
+.sys-ctl button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 0 5px; font-size: 10px; line-height: 16px; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; }
+.sys-ctl button.active { background: #1e293b; border-color: #1e293b; color: #fff; }
+.filter-banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 12px; align-items: center; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 4px 12px; font-size: 12px; box-shadow: 0 1px 4px #0001; }
+.filter-banner label { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }

@@ -1,0 +1,13 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Check with live status" type="js.build_tools.npm">
+    <package-json value="$PROJECT_DIR$/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="check" />
+    </scripts>
+    <node-interpreter value="project" />
+    <arguments value="-- --status" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

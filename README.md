@@ -33,6 +33,25 @@ npm test
 npm run build      # static site in dist/ (host it on any web server, e.g. internal nginx)
 ```
 
+### Run it locally in JetBrains Rider (or WebStorm / IntelliJ)
+
+1. Install **Node.js 22 LTS** (22.12 or newer) and **git**. Rider includes the JavaScript/TypeScript support; no extra plugin is needed.
+2. **Get the code:** *File › New › Project from Version Control*, paste the repository URL, then switch to the branch with *Git › Branches* (bottom-right corner). Or use `git clone` and *File › Open* on the folder (open the **folder**, not a file).
+3. Rider sees `package.json` and offers **npm install** in a notification. Click it, or run `npm install` in the *Terminal* tool window.
+4. In the run configuration dropdown at the top right, pick **Viewer (npm run dev)** and press ▶. Then open <http://localhost:5173>. These configurations come from `.run/`.
+   * If the dropdown is empty, open `package.json` and click ▶ next to `"dev"`.
+   * Every YAML change in `landscape/` shows up in the browser at once. Edit, save, look.
+5. The other configurations:
+   * **Check model** – the CI check
+   * **Check with live status** – compares with the demo GLPI / Prometheus data in `status/`
+   * **Needed firewall rules**
+   * **Device profiles**
+   * **Tests**, and **Tests (Vitest, debuggable)** for breakpoints in `src/model`.
+6. **YAML completion and validation:** Rider may pick up the schema from the comment at the top of each YAML file. If completion doesn't show up: *Settings › Languages & Frameworks › Schemas and DTDs › JSON Schema Mappings* › `+` › schema file `schema/landscape.schema.json` › add the directory `landscape`.
+7. Optional: under *Settings › Languages & Frameworks › Node.js*, check that the Node interpreter is version 22 or newer and the package manager is npm.
+
+To try your own model next to the example, point the run configuration at it: add the environment variable `LANDSCAPE_DIR=../my-infra/landscape` to *Viewer* (*Edit Configurations…*).
+
 Use another model directory with `LANDSCAPE_DIR=../my-infra/landscape npm run dev` or `npm run check -- ../my-infra/landscape`.
 Other flags: `--strict` (fail on warnings), `--quiet` (hide info), `--json` (machine readable), `--accepted` (also list accepted findings), `--now 2027-04-01` (evaluate risk expiry as of another day), `--status` (also compare with the live status in `status/`).
 
@@ -353,6 +372,42 @@ For each asset it reads the IP addresses, operating system, state, serial number
 
 Risks can cover live findings like any other, e.g. to accept that `sftp-gw` is deliberately not in GLPI.
 
+### Layout hints and filters
+
+The layout is automatic (ELK, layered). There are no coordinates in git, so diagrams never go stale. You can steer it:
+
+```yaml
+diagram:                       # defaults, in any file
+  direction: right             # right | down   (⇢ / ⇣ in the viewer)
+  spacing: normal              # compact | normal | wide
+
+zones:
+  - id: backup
+    layout: { after: db }      # right of (or below) the Database zone
+elements:
+  - id: monitoring
+    layout: { collapsed: true }          # starts collapsed
+  - id: lab-box
+    layout: { hidden: true }             # only drawn with "show hidden"
+  - id: edge-router
+    layout: { column: first }            # first column inside its zone (or last)
+  - id: reporting
+    layout: { before: [erp], after: [orders-db] }
+systems:
+  - id: wms-legacy
+    layout: { hidden: true }             # system starts hidden in the viewer
+```
+
+`after` / `before` work between elements and between zones (sibling zones such as `db` and `backup` work best). Under the hood they are invisible edges that only push the layering. Exact rows or columns cannot be set, and the order within a column stays up to the layout engine. Unknown ids are reported as `unknown-ref`.
+
+In the **Systems** panel every system has **only** and **👁** buttons:
+* **only** shows just that system, with its hosts and zones. Click more systems to add them. By default the direct neighbours are shown too (*with neighbours*), so you see what the system talks to.
+* **👁** hides a system. Parts shared with a visible system stay, e.g. the RabbitMQ used by Webshop *and* WMS (new).
+
+A banner at the top shows the active filter, with *show all*. The view zooms to fit after every filter change.
+
+![only WMS (new), without neighbours](docs/filter.png)
+
 ### Views
 
 | View | Shows | Use it for |
@@ -448,7 +503,7 @@ A source CIDR that is not inside any known zone is treated as **untrusted** (int
 * **Zoom levels**: *Zones* shows only zone-to-zone traffic, *Hosts* collapses hosts and clusters, *All* shows everything. Double-click any container to collapse or expand it. Edges are aggregated onto the visible parent.
 * **Attack surface**: highlights everything reachable from the internet (🌐) and how many hops downstream (`+n`) each element is.
 * **Click** an element, zone or edge for details: interfaces with the rules that open them, incoming and outgoing connections with the allowing rules, findings, metadata and links.
-* **Systems panel**: click a system to highlight its parts and zoom to them. Elements show the systems they belong to in the sidebar.
+* **Systems panel**: click a system to highlight its parts and zoom to them; **only** / **👁** filter the diagram (see *Layout hints and filters*). Elements show the systems they belong to in the sidebar.
 * **Checks panel**: click a finding to jump to it. **Search** (`/`) by name, id, tag, tech, owner or IP.
 * **Legend**: lists the edge colours and lets you filter by connection type. **⤓ SVG** exports the current view.
 
@@ -473,5 +528,5 @@ tests/              vitest
 * Importers that generate `firewall.yaml` from the real firewall config (FortiGate, Palo Alto, Check Point, OPNsense/pfSense, iptables/nftables exports), so the checks compare **deployed** rules with the model.
 * Intune compliance per device (Graph API) next to the GLPI inventory, so `device-baseline` can be checked per laptop and not only per profile.
 * A timeline of past changes and incidents per element (from GLPI).
-* Manual layout hints saved back to git, saved views per audience (ops, security, dev).
+* Pinning boxes by drag and drop (saved to a `layout.yaml`), saved views per audience (ops, security, dev).
 * Show diffs between git revisions in the viewer (what does this PR open up?).

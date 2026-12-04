@@ -24,6 +24,9 @@ import type {
   DeviceProfile,
   DeviceProfileSpec,
   IntegrationsSpec,
+  DiagramSpec,
+  Layout,
+  LayoutHints,
   InlineConnectionSpec,
   Role,
   RoleSpec,
@@ -84,6 +87,18 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   const vpnSpecs: Array<{ spec: VpnSpec; file: string }> = [];
   const baselines: Partial<Record<CiaLevel, string[]>> = {};
   const integrations: IntegrationsSpec = {};
+  const diagram: DiagramSpec = {};
+  const layoutOf = (h: LayoutHints | undefined, ref: string, file: string): Layout | undefined => {
+    if (!h) return undefined;
+    if (typeof h !== 'object') {
+      err('invalid-value', `${ref}: layout must be an object (after, before, column, collapsed, hidden)`, [], file);
+      return undefined;
+    }
+    if (h.column !== undefined && h.column !== 'first' && h.column !== 'last') warn('invalid-value', `${ref}: layout.column must be first or last`, [], file);
+    layoutRefs.push({ ref, ids: [...asList(h.after), ...asList(h.before)], file });
+    return { after: asList(h.after), before: asList(h.before), column: h.column === 'first' || h.column === 'last' ? h.column : undefined, collapsed: h.collapsed, hidden: h.hidden };
+  };
+  const layoutRefs: Array<{ ref: string; ids: string[]; file: string }> = [];
   const ciaOk = (v: unknown, ctx: string, file: string): boolean => {
     if (v === undefined || validCiaSpec(v)) return true;
     err('invalid-value', `${ctx}: cia must look like { c: normal|high|very-high, i: …, a: … }`, [], file);
@@ -128,6 +143,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       vlan: z.vlan,
       parent: z.parent ?? parent,
       microsegmented: !!z.microsegmented,
+      layout: layoutOf(z.layout, `zone ${z.id}`, file),
       description: z.description,
       meta: z.meta ?? {},
       source: { file },
@@ -205,6 +221,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       redundancy: e.redundancy,
       ciaOverride: ciaOk(e.cia, `element ${e.id}`, file) ? e.cia : undefined,
       ciaReason: e.ciaReason,
+      layout: layoutOf(e.layout, `element ${e.id}`, file),
       hostname: e.hostname,
       inventory: e.inventory === false ? false : e.inventory === undefined ? undefined : asList(e.inventory),
       monitor: e.monitor === false ? false : e.monitor === undefined ? undefined : asList(e.monitor),
@@ -223,6 +240,13 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       continue;
     }
     if (data.title) title = data.title;
+    if (data.diagram) {
+      const d = data.diagram;
+      if (d.direction && d.direction !== 'right' && d.direction !== 'down') warn('invalid-value', 'diagram.direction must be right or down', [], file);
+      else if (d.direction) diagram.direction = d.direction;
+      if (d.spacing && !['compact', 'normal', 'wide'].includes(d.spacing)) warn('invalid-value', 'diagram.spacing must be compact, normal or wide', [], file);
+      else if (d.spacing) diagram.spacing = d.spacing;
+    }
     for (const z of data.zones ?? []) addZone(z, file);
     for (const e of data.elements ?? []) addElement(e, file);
     for (const c of data.connections ?? []) connSpecs.push({ spec: c, file });
@@ -249,6 +273,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
         ciaReason: s.ciaReason,
         cia: blankCia(),
         processes: [],
+        hidden: !!s.layout?.hidden,
       });
     }
     for (const p of data.processes ?? []) {
@@ -835,6 +860,9 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     });
   }
 
+  for (const { ref, ids: refIds, file } of layoutRefs)
+    for (const id of refIds) if (!ids.has(id)) warn('unknown-ref', `${ref}: layout refers to unknown element or zone "${id}"`, [], file);
+
   // Grafana dashboard links from the URL templates (explicit links win)
   const g = integrations.grafana;
   if (g?.dashboards) {
@@ -849,7 +877,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     }
   }
 
-  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks, roles, profiles, vpns, baselines, integrations };
+  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks, roles, profiles, vpns, baselines, integrations, diagram };
   computeCia(landscape, findings);
   return { landscape, findings };
 }

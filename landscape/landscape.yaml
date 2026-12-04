@@ -5,6 +5,12 @@
 # (see firewall.yaml). Zones marked `microsegmented: true` also filter internally.
 title: Webshop – On-Premise Datacenter FRA-1
 
+# Layout is automatic. `layout:` hints on zones / elements steer it (after, before,
+# column: first|last, collapsed, hidden); `diagram:` sets the defaults.
+diagram:
+  direction: right                  # right | down  (⇢ / ⇣ in the viewer)
+  spacing: normal                   # compact | normal | wide
+
 # Where live data comes from. `npm run sync` reads them into status/ (tokens via
 # environment variables, never here); the viewer and `npm run check -- --status`
 # compare it with this model. GLPI = what exists, this repo = what is intended.
@@ -55,7 +61,7 @@ zones:
       - { id: db,     name: Database,                vlan: 130, trust: high,       cidrs: [10.0.130.0/24], microsegmented: true }
       - { id: infra,  name: Infrastructure Services, vlan: 140, trust: high,       cidrs: [10.0.140.0/24] }
       - { id: sec,    name: Security Operations,     vlan: 180, trust: restricted, cidrs: [10.0.180.0/24] }
-      - { id: backup, name: Backup,                  vlan: 150, trust: restricted, cidrs: [10.0.150.0/24] }
+      - { id: backup, name: Backup,                  vlan: 150, trust: restricted, cidrs: [10.0.150.0/24], layout: { after: db } }
       - { id: mgmt,   name: Management,              vlan: 190, trust: restricted, cidrs: [10.0.190.0/24] }
 
 policies:

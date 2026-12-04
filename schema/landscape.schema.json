@@ -189,6 +189,26 @@
           }
         }
       }
+    },
+    "diagram": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Diagram defaults",
+      "properties": {
+        "direction": {
+          "enum": [
+            "right",
+            "down"
+          ]
+        },
+        "spacing": {
+          "enum": [
+            "compact",
+            "normal",
+            "wide"
+          ]
+        }
+      }
     }
   },
   "definitions": {
@@ -375,6 +395,9 @@
         },
         "icon": {
           "$ref": "#/definitions/icon"
+        },
+        "layout": {
+          "$ref": "#/definitions/layout"
         }
       }
     },
@@ -650,6 +673,9 @@
             }
           ],
           "description": "Prometheus instance value(s) (host or host:port), or false if not monitored by Prometheus"
+        },
+        "layout": {
+          "$ref": "#/definitions/layout"
         }
       }
     },
@@ -899,6 +925,16 @@
         },
         "ciaReason": {
           "type": "string"
+        },
+        "layout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "hidden": {
+              "type": "boolean",
+              "description": "The system starts hidden in the viewer"
+            }
+          }
         }
       }
     },
@@ -1380,6 +1416,56 @@
             }
           ],
           "description": "GLPI itemtype (default Computer)"
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Hints for the automatic layout – nothing is placed by coordinates.",
+      "properties": {
+        "after": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Place after (right of, or below with ⇣) these elements / zones"
+        },
+        "before": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "Place before (left of, or above with ⇣) these elements / zones"
+        },
+        "column": {
+          "enum": [
+            "first",
+            "last"
+          ],
+          "description": "First or last column inside its container"
+        },
+        "collapsed": {
+          "type": "boolean",
+          "description": "Start collapsed in the viewer"
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "Not drawn unless 'show hidden' is on"
         }
       }
     }

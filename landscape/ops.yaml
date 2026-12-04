@@ -73,6 +73,7 @@ elements:
     name: Monitoring Stack
     kind: system
     zone: mgmt
+    layout: { collapsed: true }     # starts collapsed – double-click to open
     children:
       - id: prometheus
         name: Prometheus

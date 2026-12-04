@@ -20,12 +20,64 @@ export interface TreeNode {
   element?: Element;
 }
 
-export function buildTree(a: Analysis): Map<string, TreeNode> {
-  const { zones, elements, connections } = a.landscape;
+/** Which systems are shown: `only` (if not empty) wins over `hidden`. */
+export interface SystemFilter {
+  hidden: Set<string>;
+  only: Set<string>;
+  /** With `only`: also show the direct neighbours of the selected systems. */
+  neighbours: boolean;
+  /** Show elements marked `layout: { hidden: true }`. */
+  showHidden: boolean;
+}
+
+/** Elements to draw, or null when nothing is filtered. Hosts of visible elements are kept by buildTree. */
+export function visibleElements(a: Analysis, f: SystemFilter): Set<string> | null {
+  const els = a.landscape.elements;
+  const marked = els.some((e) => e.layout?.hidden);
+  if (!f.only.size && !f.hidden.size && (f.showHidden || !marked)) return null;
+  const vis = new Set<string>();
+  const allowed = (e: Element) => f.showHidden || !e.layout?.hidden;
+  for (const e of els) {
+    if (!allowed(e)) continue;
+    if (f.only.size ? e.systems.some((s) => f.only.has(s)) : !(e.systems.length && e.systems.every((s) => f.hidden.has(s)))) vis.add(e.id);
+  }
+  if (f.only.size && f.neighbours) {
+    const byId = new Map(els.map((e) => [e.id, e]));
+    const extra = new Set<string>();
+    for (const c of a.landscape.connections) {
+      if (c.aspect) continue;
+      for (const [x, y] of [
+        [c.from, c.to],
+        [c.to, c.from],
+      ]) {
+        const other = byId.get(y);
+        if (vis.has(x) && other && allowed(other) && !other.systems.some((s) => f.hidden.has(s))) extra.add(y);
+      }
+    }
+    extra.forEach((id) => vis.add(id));
+  }
+  return vis;
+}
+
+export function buildTree(a: Analysis, visible: Set<string> | null = null): Map<string, TreeNode> {
+  const { zones, connections } = a.landscape;
   const tree = new Map<string, TreeNode>();
   tree.set(ROOT, { id: ROOT, kind: 'zone', parent: '', children: [], depth: -1 });
-  const elById = new Map(elements.map((e) => [e.id, e]));
+  const elById = new Map(a.landscape.elements.map((e) => [e.id, e]));
   const zoneIds = new Set(zones.map((z) => z.id));
+  // keep what runs a visible element (host, cluster …) so it has somewhere to sit
+  let keep: Set<string> | null = null;
+  if (visible) {
+    keep = new Set<string>();
+    for (const id of visible) {
+      let e = elById.get(id);
+      for (let n = 0; e && n < 64 && !keep.has(e.id); n++) {
+        keep.add(e.id);
+        e = e.parent ? elById.get(e.parent) : undefined;
+      }
+    }
+  }
+  const elements = keep ? a.landscape.elements.filter((e) => keep!.has(e.id)) : a.landscape.elements;
 
   for (const z of zones) {
     tree.set(z.id, { id: z.id, kind: 'zone', parent: z.parent && zoneIds.has(z.parent) ? z.parent : ROOT, children: [], depth: 0, zone: z });
@@ -46,6 +98,22 @@ export function buildTree(a: Analysis): Map<string, TreeNode> {
       const p = tree.get(n.parent);
       if (p) p.children = p.children.filter((c) => c !== n.id);
     }
+  }
+  // when filtering, zones left without anything in them disappear too
+  if (keep) {
+    const empty = (id: string): boolean => {
+      const n = tree.get(id)!;
+      n.children = n.children.filter((c) => !(tree.get(c)!.kind === 'zone' && empty(c)));
+      return n.kind === 'zone' && n.children.length === 0;
+    };
+    empty(ROOT);
+    const reachable = new Set<string>();
+    const walk = (id: string) => {
+      reachable.add(id);
+      tree.get(id)!.children.forEach(walk);
+    };
+    walk(ROOT);
+    for (const id of [...tree.keys()]) if (!reachable.has(id)) tree.delete(id);
   }
   const setDepth = (id: string, d: number) => {
     const n = tree.get(id)!;
@@ -128,6 +196,7 @@ export interface ViewState {
   /** Cross-cutting aspects whose generated connections are drawn. */
   aspects: Set<string>;
   direction: 'RIGHT' | 'DOWN';
+  spacing?: 'compact' | 'normal' | 'wide';
 }
 
 const elk = new ELK();
@@ -197,6 +266,11 @@ export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewS
 
 export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: ViewState, edges: EdgeInfo[]): Promise<ElkNode> {
   const badges = aspectBadges(a);
+  const column = (id: string): Record<string, string> => {
+    const n = tree.get(id)!;
+    const c = (n.element ?? n.zone)?.layout?.column;
+    return c ? { 'elk.layered.layering.layerConstraint': c === 'first' ? 'FIRST' : 'LAST' } : {};
+  };
   const toElk = (id: string): ElkNode => {
     const n = tree.get(id)!;
     const isCollapsed = view.collapsed.has(id);
@@ -217,6 +291,7 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
       return {
         id,
         layoutOptions: {
+          ...column(id),
           'elk.padding': `[top=${ZONE_HEADER + 12},left=18,bottom=18,right=18]`,
           'elk.nodeSize.minimum': `(${Math.max(240, minW)}, 80)`,
           'elk.nodeSize.constraints': 'MINIMUM_SIZE',
@@ -230,6 +305,7 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
         id,
         ports,
         layoutOptions: {
+          ...column(id),
           'elk.padding': `[top=${ZONE_HEADER + 10 + ifaces.length * ROW_H},left=16,bottom=${14 + badgeH},right=16]`,
           'elk.portConstraints': 'FIXED_POS',
           'elk.nodeSize.minimum': `(${Math.max(220, minW)}, 80)`,
@@ -246,7 +322,7 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
       width: Math.max(NODE_W, Math.min(360, titleW)),
       height: n.kind === 'zone' ? 70 : HEADER_H + ifaces.length * ROW_H + (ifaces.length ? 8 : 6) + badgeH,
       ports,
-      layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
+      layoutOptions: { ...column(id), 'elk.portConstraints': 'FIXED_POS' },
     };
   };
 
@@ -257,16 +333,35 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
     labels: [{ id: `${e.id}_l`, text: e.label, width: textWidth(e.label), height: 16 }],
   }));
 
+  // layout hints "after" / "before": invisible edges that only steer the layering
+  const isAncestor = (x: string, y: string) => ancestors(tree, y).includes(x);
+  const seen = new Set<string>();
+  for (const n of tree.values()) {
+    const l = (n.element ?? n.zone)?.layout;
+    if (!l) continue;
+    const pairs = [...l.after.map((o) => [o, n.id]), ...l.before.map((o) => [n.id, o])];
+    for (const [from, to] of pairs) {
+      if (!tree.has(from) || !tree.has(to)) continue;
+      const s = representative(tree, view.collapsed, from);
+      const t = representative(tree, view.collapsed, to);
+      if (s === t || isAncestor(s, t) || isAncestor(t, s) || seen.has(`${s}>${t}`)) continue;
+      seen.add(`${s}>${t}`);
+      elkEdges.push({ id: `hint:${s}>${t}`, sources: [s], targets: [t] });
+    }
+  }
+
+  const k = view.spacing === 'compact' ? 0.65 : view.spacing === 'wide' ? 1.5 : 1;
+  const sp = (v: number) => String(Math.round(v * k));
   const root: ElkNode = {
     id: ROOT,
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': view.direction,
       'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
-      'elk.layered.spacing.nodeNodeBetweenLayers': '70',
-      'elk.spacing.nodeNode': '28',
-      'elk.layered.spacing.edgeNodeBetweenLayers': '20',
-      'elk.spacing.edgeEdge': '12',
+      'elk.layered.spacing.nodeNodeBetweenLayers': sp(70),
+      'elk.spacing.nodeNode': sp(28),
+      'elk.layered.spacing.edgeNodeBetweenLayers': sp(20),
+      'elk.spacing.edgeEdge': sp(12),
       'elk.spacing.edgeLabel': '4',
       'elk.edgeLabels.placement': 'CENTER',
       'elk.edgeRouting': 'ORTHOGONAL',

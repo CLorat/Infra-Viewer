@@ -9,7 +9,7 @@ import type { Analysis, CiaDim, ConnectionType, Finding, Risk, Severity, Status 
 import { age, liveMarks, OpsPanel } from './ops';
 import { CIA_COLOR, CiaChips, RisksPanel } from './governance';
 import { Canvas, type CanvasHandle, type Emphasis, type Selection } from './Canvas';
-import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT } from './graph';
+import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT, visibleElements, type SystemFilter } from './graph';
 import { HtmlIcon, KIND_ICON } from './icons';
 import { FindingList, Sidebar } from './Sidebar';
 import { CONNECTION_COLORS, CONNECTION_DASH, CONNECTION_LABEL, EXPOSURE_STYLE, KIND_COLOR, SEVERITY_COLOR, SEVERITY_ICON, TRUST_STYLE } from './theme';
@@ -31,9 +31,18 @@ export function App() {
   const [ciaColor, setCiaColor] = useState<CiaDim | null>(null);
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('all');
   const [showSystems, setShowSystems] = useState(true);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  /** Containers marked `layout: { collapsed: true }` start collapsed. */
+  const defaultCollapsed = (a: Analysis) =>
+    new Set([...a.landscape.elements, ...a.landscape.zones].filter((x) => x.layout?.collapsed).map((x) => x.id));
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => defaultCollapsed(initial));
   const [types, setTypes] = useState<Set<ConnectionType>>(new Set(ALL_TYPES));
-  const [direction, setDirection] = useState<'RIGHT' | 'DOWN'>('RIGHT');
+  const [direction, setDirection] = useState<'RIGHT' | 'DOWN'>(initial.landscape.diagram?.direction === 'down' ? 'DOWN' : 'RIGHT');
+  const [filter, setFilter] = useState<SystemFilter>(() => ({
+    hidden: new Set<string>(initial.landscape.systems.filter((s: { hidden?: boolean }) => s.hidden).map((s: { id: string }) => s.id)),
+    only: new Set(),
+    neighbours: true,
+    showHidden: false,
+  }));
   const [selection, setSelection] = useState<Selection>(null);
   const [mode, setMode] = useState<Mode>('all');
   const [query, setQuery] = useState('');
@@ -86,13 +95,28 @@ export function App() {
   }, []);
 
   const ix = useMemo(() => new Index(analysis.landscape), [analysis]);
-  const tree = useMemo(() => buildTree(analysis), [analysis]);
-  const view = useMemo(() => ({ collapsed, types, direction, aspects: aspectsOn }), [collapsed, types, direction, aspectsOn]);
+  const visible = useMemo(() => visibleElements(analysis, filter), [analysis, filter]);
+  const tree = useMemo(() => buildTree(analysis, visible), [analysis, visible]);
+  const spacing = base.landscape.diagram?.spacing;
+  const view = useMemo(() => ({ collapsed, types, direction, aspects: aspectsOn, spacing }), [collapsed, types, direction, aspectsOn, spacing]);
+  const toggleSystem = (kind: 'hidden' | 'only', id: string) =>
+    setFilter((f) => {
+      const set = new Set(f[kind]);
+      if (set.has(id)) set.delete(id);
+      else set.add(id);
+      const other = new Set(f[kind === 'hidden' ? 'only' : 'hidden']);
+      other.delete(id);
+      return kind === 'hidden' ? { ...f, hidden: set, only: other } : { ...f, only: set, hidden: other };
+    });
+  const resetFilter = () => setFilter((f) => ({ ...f, hidden: new Set(), only: new Set(), showHidden: false }));
+  const markedHidden = base.landscape.elements.filter((e) => e.layout?.hidden).length;
+  const filterActive = filter.only.size > 0 || filter.hidden.size > 0 || filter.showHidden;
+  const sysName = (id: string) => base.landscape.systems.find((x) => x.id === id)?.name ?? id;
   const badges = useMemo(() => aspectBadges(analysis), [analysis]);
   const aspects = analysis.landscape.aspects ?? [];
   const switchView = (v: ViewMode) => {
     setViewMode(v);
-    setCollapsed(new Set());
+    setCollapsed(defaultCollapsed(base));
     setSelection(null);
     setAspectFocus(null);
     // each view opens the panels that matter for it
@@ -158,6 +182,26 @@ export function App() {
       cancelled = true;
     };
   }, [analysis, tree, view, edges]);
+
+  // re-fit after the level of detail or the system filter changed
+  // (fit once the *next* layout has arrived – the current one is still the old picture)
+  const elkNow = useRef(elk);
+  elkNow.current = elk;
+  const refitAfter = useRef<ElkNode | null | undefined>(undefined);
+  const setRefit = (_: true) => {
+    refitAfter.current = elkNow.current;
+  };
+  const firstFilter = useRef(true);
+  useEffect(() => {
+    if (firstFilter.current) firstFilter.current = false;
+    else setRefit(true);
+  }, [filter]);
+  useEffect(() => {
+    if (elk && refitAfter.current !== undefined && elk !== refitAfter.current) {
+      refitAfter.current = undefined;
+      canvas.current?.fit();
+    }
+  }, [elk]);
 
   useEffect(() => {
     if (elk && pendingFocus) {
@@ -286,6 +330,7 @@ export function App() {
       if (level === 'systems' && n.kind === 'element') s.add(n.id);
     }
     setCollapsed(s);
+    setRefit(true);
   };
 
   const focusOn = useCallback(
@@ -513,6 +558,33 @@ export function App() {
           onToggle={toggle}
         />
 
+        {(filterActive || markedHidden > 0) && (
+          <div className="filter-banner">
+            {filter.only.size > 0 && (
+              <>
+                Only <b>{[...filter.only].map(sysName).join(', ')}</b>
+                <label>
+                  <input type="checkbox" checked={filter.neighbours} onChange={() => setFilter((f) => ({ ...f, neighbours: !f.neighbours }))} /> with neighbours
+                </label>
+              </>
+            )}
+            {filter.only.size === 0 && filter.hidden.size > 0 && (
+              <>
+                Hidden: <b>{[...filter.hidden].map(sysName).join(', ')}</b>
+              </>
+            )}
+            {markedHidden > 0 && (
+              <label title='Elements marked "layout: { hidden: true }" in the YAML'>
+                <input type="checkbox" checked={filter.showHidden} onChange={() => setFilter((f) => ({ ...f, showHidden: !f.showHidden }))} /> show {markedHidden} hidden
+              </label>
+            )}
+            {(filter.only.size > 0 || filter.hidden.size > 0) && (
+              <button className="link" onClick={resetFilter}>
+                show all
+              </button>
+            )}
+          </div>
+        )}
         <div className="left-panels">
         {showSystems && analysis.landscape.systems.length > 0 && (
           <div className="panel aspects">
@@ -542,6 +614,22 @@ export function App() {
                     </span>
                   </button>
                   {base.landscape.processes.length > 0 && <CiaChips cia={s.cia} a={base} small />}
+                  <span className="sys-ctl">
+                    <button
+                      className={filter.only.has(s.id) ? 'active' : ''}
+                      onClick={() => toggleSystem('only', s.id)}
+                      title={filter.only.has(s.id) ? 'Stop showing only this system' : 'Show only this system (click more to add)'}
+                    >
+                      only
+                    </button>
+                    <button
+                      className={filter.hidden.has(s.id) ? 'active' : ''}
+                      onClick={() => toggleSystem('hidden', s.id)}
+                      title={filter.hidden.has(s.id) ? 'Show this system again' : 'Hide this system (parts shared with other systems stay)'}
+                    >
+                      <HtmlIcon name={filter.hidden.has(s.id) ? 'eye-off' : 'eye'} size={12} />
+                    </button>
+                  </span>
                 </div>
               );
             })}

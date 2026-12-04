@@ -59,8 +59,32 @@ export type ConnectionType =
 
 export type Meta = Record<string, unknown>;
 
+/**
+ * Hints for the automatic layout. Nothing is placed by coordinates – the layout stays
+ * automatic, these only steer it. Ids may be elements or zones.
+ */
+export interface LayoutHints {
+  /** Place this after (right of, or below with ⇣) these elements / zones. */
+  after?: string | string[];
+  /** Place this before (left of, or above with ⇣) these elements / zones. */
+  before?: string | string[];
+  /** First or last column (row with ⇣) inside its container. */
+  column?: 'first' | 'last';
+  /** Start collapsed in the viewer (containers only). */
+  collapsed?: boolean;
+  /** Not drawn unless "show hidden" is on (systems: hidden until switched on). */
+  hidden?: boolean;
+}
+
+/** Diagram-wide defaults (top level `diagram:` in any file). */
+export interface DiagramSpec {
+  direction?: 'right' | 'down';
+  spacing?: 'compact' | 'normal' | 'wide';
+}
+
 export interface ZoneSpec {
   id: string;
+  layout?: LayoutHints;
   name?: string;
   /** Lucide icon name or image path. */
   icon?: string;
@@ -99,6 +123,7 @@ export interface InlineConnectionSpec extends Omit<ConnectionSpec, 'from'> {
 
 export interface ElementSpec {
   id: string;
+  layout?: LayoutHints;
   name?: string;
   kind?: ElementKind;
   /** Lucide icon name (e.g. "server-cog") or image path relative to the YAML file (vendor logo). */
@@ -379,6 +404,8 @@ export interface AspectSpec {
 /** A business / application system (TMS, WMS, Webshop …). Membership is declared on elements. */
 export interface SystemSpec {
   id: string;
+  /** Only `hidden` is used: the system's parts start hidden in the viewer. */
+  layout?: Pick<LayoutHints, 'hidden'>;
   name?: string;
   description?: string;
   owner?: string;
@@ -420,6 +447,7 @@ export interface LandscapeFile {
   baselines?: Partial<Record<CiaLevel, string[]>>;
   /** Where live data comes from (GLPI, Prometheus, Alertmanager, Grafana). No secrets here. */
   integrations?: IntegrationsSpec;
+  diagram?: DiagramSpec;
 }
 
 export interface IntegrationsSpec {
@@ -581,6 +609,7 @@ export interface Zone {
   vlan?: number;
   parent?: string;
   microsegmented: boolean;
+  layout?: Layout;
   /** Set by derived views (system groups) – overrides the trust styling. */
   display?: { color: string; subtitle: string; systems: string[] };
   description?: string;
@@ -630,9 +659,18 @@ export interface Element {
   /** Set when the element represents a device profile (and its VPN pool, if `vpn`). */
   profile?: string;
   vpn?: string;
+  layout?: Layout;
   hostname?: string;
   inventory?: string[] | false;
   monitor?: string[] | false;
+}
+
+export interface Layout {
+  after: string[];
+  before: string[];
+  column?: 'first' | 'last';
+  collapsed?: boolean;
+  hidden?: boolean;
 }
 
 export interface Role {
@@ -779,6 +817,7 @@ export interface System {
   /** Effective protection needs (processes + own values). */
   cia: Cia;
   processes: string[];
+  hidden?: boolean;
   /** Strictest RTO / RPO of its processes. */
   rto?: string;
   rpo?: string;
@@ -858,6 +897,7 @@ export interface Landscape {
   vpns: Vpn[];
   baselines: Partial<Record<CiaLevel, string[]>>;
   integrations: IntegrationsSpec;
+  diagram: DiagramSpec;
 }
 
 export interface Reachability {
