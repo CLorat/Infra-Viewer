@@ -35,6 +35,7 @@ profiles:
     count: 120
     managedBy: intune
     controls: [edr, disk-encryption, patching, mfa]        # what Intune enforces today
+    inventory: { type: Laptop, group: Office }             # which GLPI computers belong here
 
   - id: admin-workstation
     name: Admin workstations
@@ -43,6 +44,7 @@ profiles:
     count: 6
     managedBy: intune
     controls: [edr, disk-encryption, patching, mfa, no-local-admin, usb-block, app-allowlist]
+    inventory: { name: "^PAW-" }
 
   - id: warehouse-pc
     name: Warehouse PCs
@@ -53,6 +55,7 @@ profiles:
     roles: [warehouse-worker]
     managedBy: intune
     controls: [edr, patching]
+    inventory: { name: "^WH-PC-" }
 
 roles:
   - id: support-agent

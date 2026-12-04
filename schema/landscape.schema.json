@@ -105,6 +105,90 @@
         }
       },
       "description": "Device controls per protection level (cumulative)"
+    },
+    "integrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where live data comes from. URLs only – tokens go into environment variables.",
+      "properties": {
+        "glpi": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "itemtypes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "inactiveStates": {
+              "type": "string",
+              "description": "Regular expression of asset states that mean not in service"
+            },
+            "staleDays": {
+              "type": "number"
+            },
+            "maxAgeHours": {
+              "type": "number"
+            }
+          }
+        },
+        "prometheus": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "instanceLabel": {
+              "type": "string"
+            },
+            "maxAgeMinutes": {
+              "type": "number"
+            }
+          }
+        },
+        "alertmanager": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            }
+          }
+        },
+        "grafana": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "dashboards": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Dashboard path per element kind (or default); placeholders {id} {name} {host} {ip} {instance}"
+            }
+          }
+        }
+      }
     }
   },
   "definitions": {
@@ -528,6 +612,44 @@
             "active-active",
             "cluster"
           ]
+        },
+        "hostname": {
+          "type": "string",
+          "description": "DNS / inventory host name (default: the id). Used to match GLPI assets and Prometheus targets."
+        },
+        "inventory": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "GLPI asset name(s), or false if this is not an inventoried asset"
+        },
+        "monitor": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Prometheus instance value(s) (host or host:port), or false if not monitored by Prometheus"
         }
       }
     },
@@ -1103,6 +1225,9 @@
         },
         "meta": {
           "$ref": "#/definitions/meta"
+        },
+        "inventory": {
+          "$ref": "#/definitions/inventoryMatch"
         }
       }
     },
@@ -1202,6 +1327,59 @@
               }
             }
           }
+        }
+      }
+    },
+    "inventoryMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Which GLPI computers belong to a device profile. All given criteria must match.",
+      "properties": {
+        "type": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "GLPI type, e.g. Laptop"
+        },
+        "group": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "GLPI group"
+        },
+        "name": {
+          "type": "string",
+          "description": "Regular expression on the asset name, e.g. ^WH-PC-"
+        },
+        "itemtype": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ],
+          "description": "GLPI itemtype (default Computer)"
         }
       }
     }

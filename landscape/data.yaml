@@ -56,6 +56,8 @@ elements:
     kind: queue
     systems: [webshop, wms-new]   # shared event bus
     redundancy: cluster           # 3-node RabbitMQ cluster
+    inventory: [mq-01, mq-02, mq-03]          # GLPI assets of the cluster nodes
+    monitor: [mq-01:15692, mq-02:15692, mq-03:15692]   # rabbitmq_prometheus plugin
     zone: db
     tech: RabbitMQ 3.13 cluster
     ip: 10.0.130.20

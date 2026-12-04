@@ -2,6 +2,7 @@ import type { Index } from '../model/check';
 import { formatPorts } from '../model/net';
 import type { Analysis, Connection, Finding, FirewallRule, Meta, Risk } from '../model/types';
 import { CiaTable, FindingRisk, RiskPill, riskState } from './governance';
+import { ElementOpsInfo, ProfileDevices } from './ops';
 import type { Selection } from './Canvas';
 import type { EdgeInfo } from './graph';
 import { HtmlIcon, KIND_ICON, TRUST_ICON } from './icons';
@@ -214,6 +215,8 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
             </div>
           )}
           {el.profile && <DeviceProfileInfo id={el.profile} base={base} Link={Link} />}
+          {el.profile && <ProfileDevices base={base} profile={el.profile} />}
+          {!el.profile && <ElementOpsInfo analysis={analysis} base={base} nodeId={el.id} />}
           {el.cia && (
             <>
               <h3>Protection needs</h3>

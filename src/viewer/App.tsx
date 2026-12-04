@@ -1,10 +1,12 @@
 import type { ElkNode } from 'elkjs/lib/elk-api';
 import initial from 'virtual:landscape';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Index } from '../model/check';
+import { analyzeFiles, Index } from '../model/check';
 import { formatPorts } from '../model/net';
 import { flowsCsv, serverView, systemView } from '../model/views';
-import type { Analysis, CiaDim, ConnectionType, Finding, Risk, Severity } from '../model/types';
+import type { SourceFile } from '../model/resolve';
+import type { Analysis, CiaDim, ConnectionType, Finding, Risk, Severity, Status } from '../model/types';
+import { age, liveMarks, OpsPanel } from './ops';
 import { CIA_COLOR, CiaChips, RisksPanel } from './governance';
 import { Canvas, type CanvasHandle, type Emphasis, type Selection } from './Canvas';
 import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT } from './graph';
@@ -23,7 +25,8 @@ export function App() {
   /** The analysis as seen by the current view (network = as modelled, systems / servers = derived). */
   const analysis = useMemo(() => (viewMode === 'systems' ? systemView(base) : viewMode === 'servers' ? serverView(base) : base), [base, viewMode]);
   const [systemFocus, setSystemFocus] = useState<string | null>(null);
-  const [bottom, setBottom] = useState<'checks' | 'flows' | 'risks' | null>('checks');
+  const [bottom, setBottom] = useState<'checks' | 'flows' | 'risks' | 'ops' | null>('checks');
+  const [showLive, setShowLive] = useState(true);
   const [showAccepted, setShowAccepted] = useState(false);
   const [ciaColor, setCiaColor] = useState<CiaDim | null>(null);
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('all');
@@ -45,11 +48,41 @@ export function App() {
   const canvas = useRef<CanvasHandle>(null);
 
   // live reload when YAML files change (vite dev server)
+  const sources = useRef<SourceFile[]>(initial.sources);
   useEffect(() => {
     if (!import.meta.hot) return;
-    const h = (data: Analysis) => setBase(data);
+    const h = (data: Analysis & { sources: SourceFile[] }) => {
+      sources.current = data.sources;
+      setBase(data);
+    };
     import.meta.hot.on('landscape:update', h);
     return () => import.meta.hot?.off?.('landscape:update', h);
+  }, []);
+
+  // live status: status.json next to the viewer, written by `npm run sync -- --publish …`
+  // (the dev server serves it from status/). Re-analysed in the browser when it changes.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const r = await fetch('./status.json', { cache: 'no-store' });
+        if (r.ok && (r.headers.get('content-type') ?? '').includes('json')) {
+          const status = (await r.json()) as Status;
+          setBase((prev) => {
+            if (prev.ops?.glpi?.fetchedAt === status.glpi?.fetchedAt && prev.ops?.monitoring?.fetchedAt === status.monitoring?.fetchedAt) return prev;
+            const next = analyzeFiles(sources.current, { status });
+            // keep load-time findings (YAML syntax, missing icon files)
+            next.findings.unshift(...prev.findings.filter((f) => f.code === 'yaml-syntax' || f.code === 'missing-icon'));
+            return next;
+          });
+        }
+      } catch {
+        /* no status published – fine */
+      }
+      timer = setTimeout(poll, 60_000);
+    };
+    poll();
+    return () => clearTimeout(timer);
   }, []);
 
   const ix = useMemo(() => new Index(analysis.landscape), [analysis]);
@@ -81,6 +114,11 @@ export function App() {
       const roles = key.startsWith('role:') ? l.roles.filter((r) => r.id === key.slice(5)) : l.roles.filter((r) => r.profiles.includes(key.slice(8)));
       const profs = key.startsWith('profile:') ? l.profiles.filter((p) => p.id === key.slice(8)) : l.profiles.filter((p) => roles.some((r) => r.profiles.includes(p.id)));
       return { members: [...new Set([...profs.flatMap((p) => p.elements), ...roles.flatMap((r) => r.access.map((t) => t.split(':')[0]))])], systems: [] };
+    }
+    if (key.startsWith('els:')) {
+      const ids = key.slice(4).split(',').filter(Boolean);
+      const sys = ids.filter((x) => x.startsWith('system:')).map((x) => x.slice(7));
+      return { members: [...ids.filter((x) => !x.startsWith('system:')).map((x) => analysis.view?.map?.[x] ?? x), ...sysMembers(sys)], systems: sys };
     }
     if (key.startsWith('risk:')) {
       const r = l.risks.find((x) => x.id === key.slice(5));
@@ -327,6 +365,10 @@ export function App() {
     for (const e of analysis.landscape.elements) if (e.cia) m.set(e.id, CIA_COLOR[e.cia[ciaColor]]);
     return m;
   }, [analysis, ciaColor]);
+  const live = useMemo(() => (showLive ? liveMarks(analysis, base) : new Map()), [analysis, base, showLive]);
+  const ops = base.ops;
+  const firing = ops?.monitoring?.alerts.filter((a) => a.state === 'firing').length ?? 0;
+  const downCount = ops?.monitoring?.targets.filter((t) => t.health === 'down').length ?? 0;
   const l = analysis.landscape;
 
   return (
@@ -417,6 +459,21 @@ export function App() {
             <HtmlIcon name="brick-wall" size={14} /> Needed rules
           </button>
         )}
+        <div className="group">
+          <button
+            className={`flows-btn ${bottom === 'ops' ? 'active' : ''}`}
+            onClick={() => setBottom((b) => (b === 'ops' ? null : 'ops'))}
+            title={ops ? `Live status – GLPI ${age(ops.age.glpi)}, Prometheus ${age(ops.age.monitoring)}` : 'No live status loaded (npm run sync)'}
+          >
+            <HtmlIcon name="activity" size={14} /> Ops
+            {firing + downCount > 0 && <span className="gap-count">{firing + downCount}</span>}
+          </button>
+          {ops && (
+            <button className={showLive ? 'active' : ''} onClick={() => setShowLive((x) => !x)} title="Show live status on the diagram (health, alerts, problems, changes)">
+              Live
+            </button>
+          )}
+        </div>
         {l.risks.length > 0 && (
           <button className={`flows-btn ${bottom === 'risks' ? 'active' : ''}`} onClick={() => setBottom((b) => (b === 'risks' ? null : 'risks'))} title="Risk register">
             <HtmlIcon name="shield-exclamation-point" size={14} /> Risks
@@ -450,6 +507,7 @@ export function App() {
           severityByRef={severityByRef}
           badges={badges}
           tint={tint}
+          live={live}
           fitKey={viewMode}
           onSelect={setSelection}
           onToggle={toggle}
@@ -680,6 +738,17 @@ export function App() {
             analysis={base}
             onClose={() => setBottom(null)}
             onPick={(r: Risk) => focusSystem(systemFocus === 'risk:' + r.id ? null : 'risk:' + r.id)}
+          />
+        )}
+        {bottom === 'ops' && (
+          <OpsPanel
+            analysis={base}
+            onClose={() => setBottom(null)}
+            onPick={(ids) => {
+              if (!ids.length) return;
+              const key = 'els:' + ids.join(',');
+              focusSystem(systemFocus === key ? null : key);
+            }}
           />
         )}
         {bottom === 'checks' && (

@@ -23,6 +23,7 @@ import type {
   CiaLevel,
   DeviceProfile,
   DeviceProfileSpec,
+  IntegrationsSpec,
   InlineConnectionSpec,
   Role,
   RoleSpec,
@@ -82,6 +83,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   const profileSpecs: Array<{ spec: DeviceProfileSpec; file: string }> = [];
   const vpnSpecs: Array<{ spec: VpnSpec; file: string }> = [];
   const baselines: Partial<Record<CiaLevel, string[]>> = {};
+  const integrations: IntegrationsSpec = {};
   const ciaOk = (v: unknown, ctx: string, file: string): boolean => {
     if (v === undefined || validCiaSpec(v)) return true;
     err('invalid-value', `${ctx}: cia must look like { c: normal|high|very-high, i: …, a: … }`, [], file);
@@ -203,6 +205,9 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       redundancy: e.redundancy,
       ciaOverride: ciaOk(e.cia, `element ${e.id}`, file) ? e.cia : undefined,
       ciaReason: e.ciaReason,
+      hostname: e.hostname,
+      inventory: e.inventory === false ? false : e.inventory === undefined ? undefined : asList(e.inventory),
+      monitor: e.monitor === false ? false : e.monitor === undefined ? undefined : asList(e.monitor),
     });
     if (e.redundancy && !['none', 'active-passive', 'active-active', 'cluster'].includes(e.redundancy))
       warn('invalid-value', `element ${e.id}: redundancy must be none, active-passive, active-active or cluster`, [e.id], file);
@@ -273,6 +278,11 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     for (const r of data.roles ?? []) roleSpecs.push({ spec: r, file });
     for (const p of data.profiles ?? []) profileSpecs.push({ spec: p, file });
     for (const v of data.vpns ?? []) vpnSpecs.push({ spec: v, file });
+    for (const [k, v] of Object.entries(data.integrations ?? {})) {
+      if (!['glpi', 'prometheus', 'alertmanager', 'grafana'].includes(k)) warn('invalid-value', `integrations: unknown key "${k}"`, [], file);
+      else if (!v || typeof (v as { url?: unknown }).url !== 'string') err('invalid-value', `integrations.${k} needs a url`, [], file);
+      else (integrations as Record<string, unknown>)[k] = v;
+    }
     for (const [k, v] of Object.entries(data.baselines ?? {})) {
       if (!['normal', 'high', 'very-high'].includes(k)) err('invalid-value', `baselines: unknown level "${k}" (normal, high, very-high)`, [], file);
       else baselines[k as CiaLevel] = asList(v);
@@ -315,6 +325,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       required: [],
       missing: [],
       software: [],
+      inventory: p.inventory,
       source: { file },
     });
   }
@@ -824,7 +835,21 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     });
   }
 
-  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks, roles, profiles, vpns, baselines };
+  // Grafana dashboard links from the URL templates (explicit links win)
+  const g = integrations.grafana;
+  if (g?.dashboards) {
+    for (const e of elements) {
+      const tpl = g.dashboards[e.kind] ?? (e.profile ? undefined : g.dashboards.default);
+      if (!tpl || e.links.grafana || e.monitor === false) continue;
+      const host = e.hostname ?? e.id;
+      const ip = e.ips.find((x) => !x.includes('/')) ?? '';
+      const val: Record<string, string> = { id: e.id, name: e.name, host, ip, instance: e.monitor?.[0] ?? host };
+      const path = tpl.replace(/\{(\w+)\}/g, (m, k: string) => (k in val ? encodeURIComponent(val[k]) : m));
+      e.links = { ...e.links, grafana: /^https?:/.test(path) ? path : g.url.replace(/\/$/, '') + path };
+    }
+  }
+
+  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks, roles, profiles, vpns, baselines, integrations };
   computeCia(landscape, findings);
   return { landscape, findings };
 }

@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "rules": "tsx src/cli/rules.ts",
-    "devices": "tsx src/cli/devices.ts"
+    "devices": "tsx src/cli/devices.ts",
+    "sync": "tsx src/cli/sync.ts"
   },
   "license": "MIT",
   "dependencies": {

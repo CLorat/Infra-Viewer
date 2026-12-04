@@ -5,6 +5,28 @@
 # (see firewall.yaml). Zones marked `microsegmented: true` also filter internally.
 title: Webshop – On-Premise Datacenter FRA-1
 
+# Where live data comes from. `npm run sync` reads them into status/ (tokens via
+# environment variables, never here); the viewer and `npm run check -- --status`
+# compare it with this model. GLPI = what exists, this repo = what is intended.
+integrations:
+  glpi:
+    url: https://glpi.example.internal
+    staleDays: 30                     # agent did not report for 30 days → info
+  prometheus:
+    url: http://prometheus.example.internal:9090
+    instanceLabel: instance           # "host:port" – matched to element hostname / id / IP
+  alertmanager:
+    url: http://alertmanager.example.internal:9093
+  grafana:
+    url: https://grafana.example.internal
+    dashboards:                       # per element kind; {host} {id} {ip} {instance} {name}
+      host: /d/rYdddlPWk/node-exporter-full?var-instance={host}:9100
+      cluster: /d/k8s-cluster/kubernetes-cluster?var-cluster={id}
+      database: /d/postgres/postgresql?var-instance={host}:9187
+      queue: /d/rabbitmq/rabbitmq-overview?var-cluster={id}
+      service: /d/apps/service-overview?var-service={id}
+      webapp: /d/apps/service-overview?var-service={id}
+
 zones:
   - id: internet
     name: Internet

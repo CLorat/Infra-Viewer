@@ -160,3 +160,8 @@ main { position: relative; flex: 1; overflow: hidden; }
 .system-block { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
 .left-panels .panel h4 { margin-top: 12px; }
 .ok-pill { border-color: #bbf7d0; background: #f0fdf4; color: #15803d; }
+.live-text { font-size: 11px; fill: #0f172a; font-weight: 600; }
+.live-badge { cursor: default; }
+.ops-panel h4 { margin-top: 10px; }
+.ops-panel a { color: var(--accent); text-decoration: none; }
+.live-pill { font-size: 11px; }

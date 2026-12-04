@@ -4,6 +4,7 @@ import { formatPorts } from '../model/net';
 import type { Analysis, Severity } from '../model/types';
 import { absoluteBoxes, BADGE_H, countDescendants, HEADER_H, ROOT, ROW_H, visibleInterfaces, ZONE_HEADER, type AspectBadge, type EdgeInfo, type TreeNode } from './graph';
 import { IconTile, KIND_ICON, SvgIcon, TRUST_ICON } from './icons';
+import type { LiveMark } from './ops';
 import { CONNECTION_COLORS, CONNECTION_DASH, EXPOSURE_STYLE, KIND_COLOR, SEVERITY_COLOR, TRUST_STYLE } from './theme';
 
 export type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null;
@@ -38,6 +39,8 @@ interface Props {
   badges: Map<string, AspectBadge[]>;
   /** Optional colour per node (e.g. protection needs). */
   tint?: Map<string, string>;
+  /** Live status per node (Prometheus health, alerts, GLPI tickets). */
+  live?: Map<string, LiveMark>;
   /** Changing this re-fits the view (e.g. when switching between views). */
   fitKey?: string;
   onSelect(sel: Selection): void;
@@ -264,6 +267,19 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
         <SvgIcon name={b.aspect.icon} fallback="layers" x={-6} y={-6} size={12} color={b.gap ? SEVERITY_COLOR.error : '#fff'} />
       </g>
     ));
+    const lm = props.live?.get(e.id);
+    const liveBadge = lm ? (
+      <g transform="translate(14,-8)" className="live-badge">
+        <title>{lm.title}</title>
+        <rect x={-9} y={-9} width={18 + (lm.text ? lm.text.length * 6.4 + 6 : 0)} height={18} rx={9} fill="#fff" stroke={lm.color} strokeWidth={1.5} />
+        <circle r={5} fill={lm.color} />
+        {lm.text && (
+          <text x={9} y={4} className="live-text">
+            {lm.text}
+          </text>
+        )}
+      </g>
+    ) : null;
     const badges = (
       <g transform={`translate(${w - 8}, -8)`}>
         {sev && (sev.error || sev.warning) ? (
@@ -308,6 +324,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
           {ifaces}
           {aspectRow}
           {badges}
+          {liveBadge}
           {children}
         </g>
       );
@@ -335,6 +352,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
           </g>
         )}
         {badges}
+        {liveBadge}
       </g>
     );
   };

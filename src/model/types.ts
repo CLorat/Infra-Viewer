@@ -128,6 +128,12 @@ export interface ElementSpec {
   ciaReason?: string;
   /** How the element survives the loss of one instance. */
   redundancy?: Redundancy;
+  /** DNS / inventory host name (default: the id). Used to match GLPI assets and Prometheus targets. */
+  hostname?: string;
+  /** GLPI asset name(s) (e.g. the nodes of a cluster), or `false` if the element is not an inventoried asset. */
+  inventory?: string | string[] | false;
+  /** Prometheus `instance` value(s) (host or host:port), or `false` if not monitored by Prometheus. */
+  monitor?: string | string[] | false;
 }
 
 export type Redundancy = 'none' | 'active-passive' | 'active-active' | 'cluster';
@@ -201,6 +207,18 @@ export interface DeviceProfileSpec {
   owner?: string;
   links?: Record<string, string>;
   meta?: Meta;
+  /** Which GLPI computers belong to this profile. All given criteria must match. */
+  inventory?: InventoryMatchSpec;
+}
+
+export interface InventoryMatchSpec {
+  /** GLPI type (Computer type, e.g. "Laptop"). */
+  type?: string | string[];
+  /** GLPI group of the device. */
+  group?: string | string[];
+  /** Regular expression on the asset name, e.g. "^WH-PC-". */
+  name?: string;
+  itemtype?: string | string[];
 }
 
 export interface VpnPoolSpec {
@@ -400,6 +418,143 @@ export interface LandscapeFile {
   vpns?: VpnSpec[];
   /** Required device controls per protection level the device can reach. */
   baselines?: Partial<Record<CiaLevel, string[]>>;
+  /** Where live data comes from (GLPI, Prometheus, Alertmanager, Grafana). No secrets here. */
+  integrations?: IntegrationsSpec;
+}
+
+export interface IntegrationsSpec {
+  glpi?: {
+    url: string;
+    /** Asset types to read (default Computer, NetworkEquipment, Printer, Peripheral, Phone). */
+    itemtypes?: string[];
+    /** Asset states that mean "not in service" (regular expression, default retired|decommission|scrap|stock|broken). */
+    inactiveStates?: string;
+    /** Report assets whose last inventory is older than this (days, default 30). */
+    staleDays?: number;
+    /** Status older than this is reported as stale (hours, default 24). */
+    maxAgeHours?: number;
+  };
+  prometheus?: {
+    url: string;
+    /** Label that names the host (default "instance"). */
+    instanceLabel?: string;
+    /** Status older than this is reported as stale (minutes, default 30). */
+    maxAgeMinutes?: number;
+  };
+  alertmanager?: { url: string };
+  grafana?: {
+    url: string;
+    /**
+     * Dashboard path per element kind (or "default"), with placeholders
+     * {id} {name} {host} {ip} {instance}, e.g. "/d/node/node-exporter?var-instance={host}:9100".
+     */
+    dashboards?: Record<string, string>;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Live status: written by `npm run sync` (GLPI = inventory, Prometheus = health).
+// Not intent – lives in status/*.json, never in the YAML.
+// ---------------------------------------------------------------------------
+
+export interface InventoryAsset {
+  itemtype: string;
+  id: number;
+  name: string;
+  serial?: string;
+  type?: string;
+  model?: string;
+  manufacturer?: string;
+  state?: string;
+  location?: string;
+  user?: string;
+  group?: string;
+  os?: string;
+  ips: string[];
+  lastInventory?: string;
+  url?: string;
+}
+
+export type TicketKind = 'change' | 'problem' | 'incident';
+
+export interface Ticket {
+  kind: TicketKind;
+  id: number;
+  /** "CHG-1234", "PRB-12" … */
+  ref: string;
+  title: string;
+  status: string;
+  open: boolean;
+  priority?: number;
+  date?: string;
+  due?: string;
+  solved?: string;
+  url?: string;
+  items: Array<{ itemtype: string; id: number }>;
+}
+
+export interface GlpiStatus {
+  fetchedAt: string;
+  url?: string;
+  /** Example data – never reported as stale. */
+  demo?: boolean;
+  assets: InventoryAsset[];
+  tickets: Ticket[];
+}
+
+export interface MonitorTarget {
+  job: string;
+  instance: string;
+  health: 'up' | 'down' | 'unknown';
+  lastError?: string;
+  lastScrape?: string;
+  scrapeUrl?: string;
+  labels: Record<string, string>;
+}
+
+export interface MonitorAlert {
+  name: string;
+  severity?: string;
+  state: 'firing' | 'pending' | 'suppressed';
+  summary?: string;
+  startsAt?: string;
+  labels: Record<string, string>;
+  url?: string;
+}
+
+export interface MonitoringStatus {
+  fetchedAt: string;
+  prometheus?: string;
+  alertmanager?: string;
+  demo?: boolean;
+  targets: MonitorTarget[];
+  alerts: MonitorAlert[];
+}
+
+export interface Status {
+  glpi?: GlpiStatus;
+  monitoring?: MonitoringStatus;
+}
+
+/** Live status matched to the model. Numbers are indices into the status arrays. */
+export interface ElementOps {
+  assets: number[];
+  targets: number[];
+  alerts: number[];
+  tickets: number[];
+  /** Prometheus health of the element's targets. */
+  health?: 'up' | 'down' | 'partial';
+}
+
+export interface OpsInfo extends Status {
+  byElement: Record<string, ElementOps>;
+  /** Alerts labelled with a system (label "system"). */
+  bySystem: Record<string, number[]>;
+  /** GLPI computers matched to a device profile. */
+  byProfile: Record<string, number[]>;
+  unmatched: { assets: number[]; targets: number[]; alerts: number[]; tickets: number[] };
+  /** Age of each source in minutes, relative to the analysis date. */
+  age: { glpi?: number; monitoring?: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -475,6 +630,9 @@ export interface Element {
   /** Set when the element represents a device profile (and its VPN pool, if `vpn`). */
   profile?: string;
   vpn?: string;
+  hostname?: string;
+  inventory?: string[] | false;
+  monitor?: string[] | false;
 }
 
 export interface Role {
@@ -512,6 +670,7 @@ export interface DeviceProfile {
   required: string[];
   missing: string[];
   software: string[];
+  inventory?: InventoryMatchSpec;
   source: SourceRef;
 }
 
@@ -698,6 +857,7 @@ export interface Landscape {
   profiles: DeviceProfile[];
   vpns: Vpn[];
   baselines: Partial<Record<CiaLevel, string[]>>;
+  integrations: IntegrationsSpec;
 }
 
 export interface Reachability {
@@ -723,6 +883,8 @@ export interface Analysis {
   reachability: Reachability[];
   /** Date the analysis was made (risk expiry is relative to it), YYYY-MM-DD. */
   asOf?: string;
+  /** Live status (GLPI, Prometheus) matched to the model, if a status was loaded. */
+  ops?: OpsInfo;
   /** Present on derived views (systems / servers). */
   view?: ViewInfo;
 }

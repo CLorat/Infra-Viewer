@@ -3,7 +3,7 @@ import { dirname, extname, join, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { analyzeFiles, type AnalyzeOptions } from './check.ts';
 import type { SourceFile } from './resolve.ts';
-import type { Analysis, ElementSpec, Finding, LandscapeFile, ZoneSpec } from './types.ts';
+import type { Analysis, ElementSpec, Finding, LandscapeFile, Status, ZoneSpec } from './types.ts';
 
 const MIME: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
@@ -47,8 +47,28 @@ export function findYamlFiles(dir: string): string[] {
   return out;
 }
 
+/**
+ * Live status written by `npm run sync`: `glpi.json` and `monitoring.json` in `dir`
+ * (or one merged `status.json`). Returns undefined if there is none.
+ */
+export function loadStatus(dir: string): Status | undefined {
+  if (!existsSync(dir)) return undefined;
+  const read = (name: string) => {
+    const p = join(dir, name);
+    if (!existsSync(p)) return undefined;
+    try {
+      return JSON.parse(readFileSync(p, 'utf8'));
+    } catch {
+      return undefined; // half-written file – next sync fixes it
+    }
+  };
+  const merged = (read('status.json') ?? {}) as Status;
+  const status: Status = { glpi: read('glpi.json') ?? merged.glpi, monitoring: read('monitoring.json') ?? merged.monitoring };
+  return status.glpi || status.monitoring ? status : undefined;
+}
+
 /** Read every YAML file below `dir` and run the full analysis. */
-export function loadLandscape(dir: string, opts: AnalyzeOptions = {}): Analysis & { files: string[] } {
+export function loadLandscape(dir: string, opts: AnalyzeOptions = {}): Analysis & { files: string[]; sources: SourceFile[] } {
   const paths = findYamlFiles(dir);
   const files: SourceFile[] = [];
   const parseErrors: Finding[] = [];
@@ -64,5 +84,5 @@ export function loadLandscape(dir: string, opts: AnalyzeOptions = {}): Analysis 
   }
   const analysis = analyzeFiles(files, opts);
   analysis.findings.unshift(...parseErrors);
-  return { ...analysis, files: files.map((f) => f.file) };
+  return { ...analysis, files: files.map((f) => f.file), sources: files };
 }

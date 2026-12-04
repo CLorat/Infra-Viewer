@@ -1,0 +1,436 @@
+{
+ "fetchedAt": "2026-12-04T09:55:00.000Z",
+ "prometheus": "http://prometheus.example.internal:9090",
+ "alertmanager": "http://alertmanager.example.internal:9093",
+ "demo": true,
+ "targets": [
+  {
+   "job": "node",
+   "instance": "10.0.120.11:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://10.0.120.11:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "10.0.120.11:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "10.0.120.12:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://10.0.120.12:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "10.0.120.12:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "10.0.120.13:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://10.0.120.13:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "10.0.120.13:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "pg-01:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://pg-01:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "pg-01:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "pg-02:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://pg-02:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "pg-02:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "web-proxy:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://web-proxy:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "web-proxy:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "sftp-gw:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://sftp-gw:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "sftp-gw:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "bastion:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://bastion:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "bastion:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "siem:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://siem:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "siem:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "tms-app:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://tms-app:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "tms-app:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "wms-legacy:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://wms-legacy:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "wms-legacy:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "prometheus:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://prometheus:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "prometheus:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "grafana:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://grafana:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "grafana:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "old-ftp-01:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://old-ftp-01:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "old-ftp-01:9100"
+   }
+  },
+  {
+   "job": "node",
+   "instance": "10.0.110.10:9100",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://10.0.110.10:9100/metrics",
+   "labels": {
+    "job": "node",
+    "instance": "10.0.110.10:9100"
+   }
+  },
+  {
+   "job": "windows",
+   "instance": "dc-01:9182",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://dc-01:9182/metrics",
+   "labels": {
+    "job": "windows",
+    "instance": "dc-01:9182"
+   }
+  },
+  {
+   "job": "windows",
+   "instance": "fs-01:9182",
+   "health": "down",
+   "lastError": "Get \"http://fs-01:9182/metrics\": context deadline exceeded",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://fs-01:9182/metrics",
+   "labels": {
+    "job": "windows",
+    "instance": "fs-01:9182"
+   }
+  },
+  {
+   "job": "windows",
+   "instance": "veeam:9182",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://veeam:9182/metrics",
+   "labels": {
+    "job": "windows",
+    "instance": "veeam:9182"
+   }
+  },
+  {
+   "job": "postgres",
+   "instance": "pg-01:9187",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://pg-01:9187/metrics",
+   "labels": {
+    "job": "postgres",
+    "instance": "pg-01:9187"
+   }
+  },
+  {
+   "job": "postgres",
+   "instance": "pg-02:9187",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://pg-02:9187/metrics",
+   "labels": {
+    "job": "postgres",
+    "instance": "pg-02:9187"
+   }
+  },
+  {
+   "job": "rabbitmq",
+   "instance": "mq-01:15692",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://mq-01:15692/metrics",
+   "labels": {
+    "job": "rabbitmq",
+    "instance": "mq-01:15692"
+   }
+  },
+  {
+   "job": "rabbitmq",
+   "instance": "mq-02:15692",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://mq-02:15692/metrics",
+   "labels": {
+    "job": "rabbitmq",
+    "instance": "mq-02:15692"
+   }
+  },
+  {
+   "job": "rabbitmq",
+   "instance": "mq-03:15692",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://mq-03:15692/metrics",
+   "labels": {
+    "job": "rabbitmq",
+    "instance": "mq-03:15692"
+   }
+  },
+  {
+   "job": "apps",
+   "instance": "checkout-api:8080",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://checkout-api:8080/metrics",
+   "labels": {
+    "job": "apps",
+    "instance": "checkout-api:8080"
+   }
+  },
+  {
+   "job": "apps",
+   "instance": "order-worker:8080",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://order-worker:8080/metrics",
+   "labels": {
+    "job": "apps",
+    "instance": "order-worker:8080"
+   }
+  },
+  {
+   "job": "apps",
+   "instance": "wms-api:8080",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://wms-api:8080/metrics",
+   "labels": {
+    "job": "apps",
+    "instance": "wms-api:8080"
+   }
+  },
+  {
+   "job": "apps",
+   "instance": "crossdock-planner:8080",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://crossdock-planner:8080/metrics",
+   "labels": {
+    "job": "apps",
+    "instance": "crossdock-planner:8080"
+   }
+  },
+  {
+   "job": "snmp",
+   "instance": "fw-core",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://fw-core/metrics",
+   "labels": {
+    "job": "snmp",
+    "instance": "fw-core"
+   }
+  },
+  {
+   "job": "snmp",
+   "instance": "fw-perimeter",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://fw-perimeter/metrics",
+   "labels": {
+    "job": "snmp",
+    "instance": "fw-perimeter"
+   }
+  },
+  {
+   "job": "snmp",
+   "instance": "fw-site-hh",
+   "health": "down",
+   "lastError": "request timeout (after 3 retries)",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://fw-site-hh/metrics",
+   "labels": {
+    "job": "snmp",
+    "instance": "fw-site-hh"
+   }
+  },
+  {
+   "job": "blackbox-http",
+   "instance": "https://shop.example.com",
+   "health": "up",
+   "lastScrape": "2026-12-04T09:54:51.000Z",
+   "scrapeUrl": "http://https://shop.example.com/metrics",
+   "labels": {
+    "job": "blackbox-http",
+    "instance": "https://shop.example.com"
+   }
+  }
+ ],
+ "alerts": [
+  {
+   "name": "RabbitmqDiskAlarm",
+   "severity": "critical",
+   "state": "firing",
+   "summary": "Disk free below limit on mq-01 – publishers are blocked",
+   "startsAt": "2026-12-04T09:41:00.000Z",
+   "labels": {
+    "alertname": "RabbitmqDiskAlarm",
+    "severity": "critical",
+    "job": "rabbitmq",
+    "instance": "mq-01:15692"
+   },
+   "url": "http://prometheus.example.internal:9090/graph?g0.expr=ALERTS%7Balertname%3D%22RabbitmqDiskAlarm%22%7D"
+  },
+  {
+   "name": "PostgresqlReplicationLag",
+   "severity": "warning",
+   "state": "firing",
+   "summary": "Replica is 4 minutes behind the primary",
+   "startsAt": "2026-12-04T08:12:00.000Z",
+   "labels": {
+    "alertname": "PostgresqlReplicationLag",
+    "severity": "warning",
+    "job": "postgres",
+    "instance": "pg-02:9187"
+   },
+   "url": "http://prometheus.example.internal:9090/graph?g0.expr=ALERTS%7Balertname%3D%22PostgresqlReplicationLag%22%7D"
+  },
+  {
+   "name": "TargetDown",
+   "severity": "critical",
+   "state": "firing",
+   "summary": "fs-01 has not been scraped for 25 minutes",
+   "startsAt": "2026-12-04T09:30:00.000Z",
+   "labels": {
+    "alertname": "TargetDown",
+    "severity": "critical",
+    "job": "windows",
+    "instance": "fs-01:9182"
+   },
+   "url": "http://prometheus.example.internal:9090/graph?g0.expr=ALERTS%7Balertname%3D%22TargetDown%22%7D"
+  },
+  {
+   "name": "WmsOrderBacklog",
+   "severity": "warning",
+   "state": "firing",
+   "summary": "320 orders waiting for picking (threshold 200)",
+   "startsAt": "2026-12-04T09:05:00.000Z",
+   "labels": {
+    "alertname": "WmsOrderBacklog",
+    "severity": "warning",
+    "system": "wms-new"
+   },
+   "url": "http://prometheus.example.internal:9090/graph?g0.expr=ALERTS%7Balertname%3D%22WmsOrderBacklog%22%7D"
+  },
+  {
+   "name": "ProbeSslCertExpiresSoon",
+   "severity": "warning",
+   "state": "firing",
+   "summary": "TLS certificate expires in 12 days",
+   "startsAt": "2026-12-03T22:00:00.000Z",
+   "labels": {
+    "alertname": "ProbeSslCertExpiresSoon",
+    "severity": "warning",
+    "job": "blackbox-http",
+    "instance": "https://shop.example.com"
+   },
+   "url": "http://prometheus.example.internal:9090/graph?g0.expr=ALERTS%7Balertname%3D%22ProbeSslCertExpiresSoon%22%7D"
+  },
+  {
+   "name": "NodeHighCpuLoad",
+   "severity": "warning",
+   "state": "suppressed",
+   "summary": "Silenced: maintenance window CHG-1240",
+   "startsAt": "2026-12-04T09:20:00.000Z",
+   "labels": {
+    "alertname": "NodeHighCpuLoad",
+    "severity": "warning",
+    "job": "node",
+    "instance": "esx-01:9100"
+   },
+   "url": "http://prometheus.example.internal:9090/graph?g0.expr=ALERTS%7Balertname%3D%22NodeHighCpuLoad%22%7D"
+  }
+ ]
+}

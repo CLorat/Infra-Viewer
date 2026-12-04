@@ -2,6 +2,7 @@ import { cidrContains, formatPorts, isCidrLike, portCount, portsCover, portsOver
 import { resolve, type SourceFile } from './resolve.ts';
 import { accessChecks } from './access.ts';
 import { applyRisks, ciaChecks, isoDate, rate } from './risk.ts';
+import { statusChecks } from './status.ts';
 import type {
   Analysis,
   Connection,
@@ -15,6 +16,7 @@ import type {
   Protocol,
   Reachability,
   Severity,
+  Status,
   Trust,
 } from './types.ts';
 
@@ -26,6 +28,8 @@ const EXPOSURE_MIN_TRUST: Record<Exposure, number> = { public: 0, partner: 1, in
 export interface AnalyzeOptions {
   /** Reference date for risk acceptance expiry (default: today). */
   now?: Date;
+  /** Live status from `npm run sync` (GLPI, Prometheus). */
+  status?: Status;
 }
 
 export function analyzeFiles(files: SourceFile[], opts: AnalyzeOptions = {}): Analysis {
@@ -384,17 +388,18 @@ export function analyze(landscape: Landscape, initial: Finding[] = [], opts: Ana
   // ---------------------------------------------------------------------
   accessChecks(landscape, ix, filtered, add);
   ciaChecks(landscape, ix, connectionFiltered, add);
+  const now = opts.now ?? new Date();
+  const ops = opts.status ? statusChecks(landscape, ix, opts.status, now, add) : undefined;
   const keyOf = (f: Finding) => `${f.code}:${f.refs.join(',')}`;
   for (const f of findings) {
     f.key = keyOf(f);
     f.rating = rate(f, landscape, ix, exposed);
   }
-  const now = opts.now ?? new Date();
   applyRisks(landscape, findings, ix, now, add);
   for (const f of findings) f.key ??= keyOf(f);
 
   const order: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
   const lvl = (f: Finding) => ['low', 'medium', 'high', 'critical'].indexOf(f.rating?.level ?? 'low');
   findings.sort((a, b) => Number(!!a.accepted) - Number(!!b.accepted) || order[a.severity] - order[b.severity] || lvl(b) - lvl(a) || a.code.localeCompare(b.code));
-  return { landscape, findings, connectionRules, connectionFiltered, ruleUsage, exposed, reachability, asOf: isoDate(now) };
+  return { landscape, findings, connectionRules, connectionFiltered, ruleUsage, exposed, reachability, asOf: isoDate(now), ops };
 }

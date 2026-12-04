@@ -7,12 +7,16 @@
  *   npm run check -- --json                  # machine readable output
  *   npm run check -- --accepted              # also list findings covered by accepted risks
  *   npm run check -- --now 2027-04-01        # evaluate risk expiry as of another day
+ *   npm run check -- --status                # also compare with the live status (status/, see npm run sync)
+ *   npm run check -- --status=/srv/status    # … from another directory
+ *
+ * Without --status the check only looks at the YAML (intent) – stable for CI.
  *
  * Findings covered by an accepted, unexpired risk (landscape risks:) are not problems
  * and never fail the check.
  */
 import { resolve } from 'node:path';
-import { loadLandscape } from '../model/load';
+import { loadLandscape, loadStatus } from '../model/load';
 import type { Finding } from '../model/types';
 
 const args = process.argv.slice(2);
@@ -26,7 +30,15 @@ if (now && isNaN(now.getTime())) {
 const positional = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--now');
 const dir = resolve(positional[0] ?? process.env.LANDSCAPE_DIR ?? 'landscape');
 
-const a = loadLandscape(dir, { now });
+const statusArg = args.find((x) => x === '--status' || x.startsWith('--status='));
+const statusDir = statusArg ? resolve(statusArg.split('=')[1] || process.env.STATUS_DIR || 'status') : undefined;
+const status = statusDir ? loadStatus(statusDir) : undefined;
+if (statusDir && !status) {
+  console.error(`no status in ${statusDir} – run "npm run sync" first`);
+  process.exit(2);
+}
+
+const a = loadLandscape(dir, { now, status });
 const problems = a.findings.filter((f) => !f.accepted);
 const accepted = a.findings.filter((f) => f.accepted);
 const errors = problems.filter((f) => f.severity === 'error');
@@ -34,7 +46,7 @@ const warnings = problems.filter((f) => f.severity === 'warning');
 const infos = problems.filter((f) => f.severity === 'info');
 
 if (flags.has('--json')) {
-  console.log(JSON.stringify({ asOf: a.asOf, findings: a.findings, risks: a.landscape.risks, exposed: a.exposed }, null, 2));
+  console.log(JSON.stringify({ asOf: a.asOf, findings: a.findings, risks: a.landscape.risks, exposed: a.exposed, ops: a.ops }, null, 2));
 } else {
   const color = process.stdout.isTTY && !process.env.NO_COLOR;
   const c = (code: number, s: string) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -44,6 +56,17 @@ if (flags.has('--json')) {
     `${icon[f.severity]} ${f.rating ? lvl[f.rating.level] : '        '} ${c(2, f.code.padEnd(24))} ${f.message}${f.risk ? c(35, `  (${f.risk})`) : ''}${f.file ? c(2, `  [${f.file}]`) : ''}`;
   const l = a.landscape;
   console.log(c(1, `${l.title}`) + c(2, `  (${a.files.length} files, ${l.zones.length} zones, ${l.elements.length} elements, ${l.connections.length} connections, ${l.firewall.length} firewall rules, as of ${a.asOf})`));
+  if (a.ops) {
+    const o = a.ops;
+    const age = (m?: number) => (m === undefined ? '' : m >= 120 ? `, ${Math.round(m / 60)} h old` : `, ${m} min old`);
+    const parts: string[] = [];
+    if (o.glpi) parts.push(`GLPI ${o.glpi.assets.length} assets, ${o.glpi.tickets.filter((t) => t.open).length} open changes/problems${age(o.age.glpi)}${o.glpi.demo ? ' (demo)' : ''}`);
+    if (o.monitoring) {
+      const t = o.monitoring.targets;
+      parts.push(`Prometheus ${t.filter((x) => x.health === 'up').length}/${t.length} targets up, ${o.monitoring.alerts.filter((x) => x.state === 'firing').length} alerts firing${age(o.age.monitoring)}${o.monitoring.demo ? ' (demo)' : ''}`);
+    }
+    console.log(c(2, `live status: ${parts.join(' · ')}`));
+  }
   console.log();
   for (const f of flags.has('--quiet') ? [...errors, ...warnings] : problems) console.log(line(f));
 

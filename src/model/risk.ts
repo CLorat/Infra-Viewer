@@ -78,8 +78,10 @@ const NOT_RATED = new Set([
   'unknown-ref', 'duplicate-id', 'invalid-id', 'invalid-value', 'invalid-port', 'invalid-cidr', 'invalid-ip', 'invalid-file', 'invalid-rule',
   'ambiguous-interface', 'cycle', 'no-zone', 'unknown-kind', 'missing-icon', 'empty-system', 'cia-lowered', 'cia-missing',
   'system-without-process', 'process-without-systems', 'redundancy-unknown', 'role-without-device', 'shared-device-without-role', 'vpn-crypto-unknown',
+  'inventory-missing', 'inventory-ip-mismatch', 'inventory-inactive', 'inventory-stale', 'inventory-unmodelled', 'profile-count',
+  'monitoring-unmodelled', 'status-stale',
 ]);
-const AVAILABILITY = new Set(['connection-not-allowed', 'connection-denied', 'cia-spof', 'shadowed-rule', 'vpn-not-covered']);
+const AVAILABILITY = new Set(['connection-not-allowed', 'connection-denied', 'cia-spof', 'shadowed-rule', 'vpn-not-covered', 'target-down', 'alert-firing', 'monitoring-missing']);
 const CONF_INTEGRITY = new Set([
   'unencrypted-crossing', 'encryption-unknown', 'cia-encryption-unknown', 'cia-plaintext', 'cia-zone', 'cia-no-auth', 'no-auth',
   'over-exposed', 'exposure-violation', 'any-any-rule', 'any-port-rule', 'overbroad-rule', 'overbroad-ports', 'broad-source',
@@ -109,6 +111,11 @@ export function rate(f: Finding, l: Landscape, ix: Index, exposed: Analysis['exp
     const lvl = el?.profile ? l.profiles.find((p) => p.id === el.profile)?.level : undefined;
     const cia = el?.cia ?? (lvl ? { c: lvl, i: lvl, a: 'normal' as CiaLevel } : undefined);
     if (cia) for (const d of dims) if (ciaRank(cia[d]) > ciaRank(impact)) impact = cia[d];
+  }
+  // findings about a whole system (e.g. an alert labelled system=wms-new)
+  for (const r of f.refs) {
+    const s = ix.el.has(r) ? undefined : l.systems.find((x) => x.id === r);
+    if (s) for (const d of dims) if (ciaRank(s.cia[d]) > ciaRank(impact)) impact = s.cia[d];
   }
   let likelihood = f.severity === 'error' ? 3 : f.severity === 'warning' ? 2 : 1;
   if ([...els].some((id) => exposed[id])) likelihood = Math.min(3, likelihood + 1);

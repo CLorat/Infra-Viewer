@@ -10,6 +10,7 @@ A **git-backed model of your infrastructure and application landscape**, with an
 * **Systems.** Business systems (Webshop, ERP, TMS, WMS …) group components *across* the network. An element can belong to several systems, e.g. a label printer used by both TMS and WMS.
 * **Processes, protection needs and risks.** Business processes carry CIA needs (confidentiality, integrity, availability). These are passed down to systems, components and servers and drive the checks. Every finding is rated and stays a problem until a risk covering it is **accepted** by its owner with a reason and an expiry date.
 * **Roles, devices and VPNs.** Roles say what people may use; device profiles (office laptops, admin workstations, shared warehouse PCs) say from where. The tool derives each device's security baseline from the protection needs it can reach, shows what the firewall really lets each role reach, and checks VPN pools and site-to-site selectors.
+* **Intent vs. reality.** GLPI is the inventory, this repo is the intent. `npm run sync` pulls assets, changes and problems from GLPI and targets and alerts from Prometheus / Alertmanager. The viewer shows them on the diagram, and the checks report what differs: servers missing in GLPI, wrong IPs, retired assets still in use, unmodelled servers, targets down, things that should be monitored but aren't. Grafana dashboards are linked per element.
 * **Three views of one model.** *Network* (where things run), *Systems* (what belongs together) and *Servers* (server-to-server traffic and **the firewall rules you actually need**).
 * **A zoomable, pannable viewer.** Collapse and expand any container (C4-style zoom levels). An attack-surface mode, check results and a details panel for every element and connection.
 
@@ -27,12 +28,13 @@ npm run dev        # viewer on http://localhost:5173, live-reloads on every YAML
 npm run check      # validate model + firewall/exposure checks (exit 1 on errors)
 npm run rules      # required server-to-server firewall flows (--missing, --csv)
 npm run devices    # target configuration per device profile (e.g. the Intune to-do list)
+npm run sync       # live status from GLPI / Prometheus / Alertmanager into status/ (see below)
 npm test
 npm run build      # static site in dist/ (host it on any web server, e.g. internal nginx)
 ```
 
 Use another model directory with `LANDSCAPE_DIR=../my-infra/landscape npm run dev` or `npm run check -- ../my-infra/landscape`.
-Other flags: `--strict` (fail on warnings), `--quiet` (hide info), `--json` (machine readable), `--accepted` (also list accepted findings), `--now 2027-04-01` (evaluate risk expiry as of another day).
+Other flags: `--strict` (fail on warnings), `--quiet` (hide info), `--json` (machine readable), `--accepted` (also list accepted findings), `--now 2027-04-01` (evaluate risk expiry as of another day), `--status` (also compare with the live status in `status/`).
 
 ## The model
 
@@ -260,6 +262,97 @@ vpns:
 
 ![device profile with roles, required baseline and over-reach findings](docs/access.png)
 
+### Live status: GLPI, Prometheus, Grafana
+
+The YAML says what **should** be. GLPI knows what **exists**, and Prometheus knows what **runs**. Neither is copied into the model.
+`npm run sync` reads them into `status/*.json`, and the analysis matches them to the elements:
+
+```yaml
+# landscape.yaml – URLs only. Tokens come from environment variables.
+integrations:
+  glpi:         { url: https://glpi.example.internal, staleDays: 30 }
+  prometheus:   { url: http://prometheus.example.internal:9090, instanceLabel: instance }
+  alertmanager: { url: http://alertmanager.example.internal:9093 }
+  grafana:
+    url: https://grafana.example.internal
+    dashboards:                    # per element kind (or "default"); {host} {id} {ip} {instance} {name}
+      host: /d/rYdddlPWk/node-exporter-full?var-instance={host}:9100
+      database: /d/postgres/postgresql?var-instance={host}:9187
+
+elements:
+  - id: rabbitmq
+    inventory: [mq-01, mq-02, mq-03]                 # GLPI names, if they differ from the id
+    monitor: [mq-01:15692, mq-02:15692, mq-03:15692] # Prometheus instances, if they differ
+  - id: some-saas-thing
+    inventory: false                                  # not an asset – don't expect it in GLPI
+
+profiles:
+  - id: warehouse-pc
+    inventory: { name: "^WH-PC-" }                    # or { type: Laptop, group: Office }
+```
+
+**Matching.** A GLPI asset or Prometheus target belongs to an element when one of these matches:
+* its name: `inventory:` / `monitor:` / `hostname:` or the id (case-insensitive, without the domain)
+* its IP
+* an IP inside the element's range (e.g. 40 handheld scanners in `10.40.10.64/26`)
+* for blackbox probes, a public interface `endpoint`.
+
+GLPI computers that match a profile's `inventory:` count as that profile's devices. Nothing needs to be maintained in GLPI for this; the Fields plugin is not needed.
+
+**Running the sync** (e.g. with cron or a systemd timer, as a read-only API user):
+
+```bash
+export GLPI_APP_TOKEN=…  GLPI_USER_TOKEN=…   # GLPI: Setup > General > API (API client), user preferences > API token
+export PROMETHEUS_TOKEN=…                    # only if Prometheus sits behind an auth proxy
+npm run sync                                 # all sources → status/glpi.json, status/monitoring.json
+npm run sync -- monitoring                   # only Prometheus / Alertmanager (e.g. every minute)
+npm run sync -- glpi --incidents             # only GLPI (e.g. every 30 min), also open incidents on assets
+npm run sync -- --publish /var/www/infra-viewer/status.json   # merged file next to the built viewer
+```
+
+GLPI is read through its REST API (`apirest.php`), which GLPI 10 and 11 both provide. The sync reads these asset types:
+* computers
+* network equipment
+* printers
+* peripherals
+* phones (handhelds)
+
+For each asset it reads the IP addresses, operating system, state, serial number and last inventory date. It also reads changes and problems with their linked assets. The viewer only reads `status.json` (every 60 s) and re-runs the checks in the browser, so no backend is needed. The dev server serves `status/` as `/status.json` and reloads on every sync. `status/` contains **demo data** for the example (`"demo": true`); in a real repository add `status/` to `.gitignore`.
+
+**In the viewer**
+* **Ops** opens the operations panel with:
+  * alerts (firing and silenced)
+  * targets that are down
+  * open problems
+  * changes, open and recently closed, each linking to GLPI.
+
+  Click a row to highlight the affected elements.
+* **Live** puts a badge on every element:
+  * a dot: Prometheus health is green, partly down amber, down red
+  * 🔔 firing alerts
+  * ⚠ open problems
+  * 🛠 open changes.
+* The sidebar of an element shows its alerts, its targets with errors, its changes and problems, and its GLPI assets (model, serial number, operating system, state, last seen) with links. A device profile shows how many devices GLPI really has, by model and OS.
+
+![operations panel, live badges and GLPI / Prometheus details of an element](docs/ops.png)
+
+**Checks** (only with live status: in the viewer always, on the command line with `npm run check -- --status`; plain `npm run check` stays stable for CI):
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `target-down` | error | A Prometheus target of the element is down (rated by its availability need) |
+| `alert-firing` | by alert severity | Firing alert on an element or a system (label `system: wms-new`); silenced alerts are ignored |
+| `problem-open` | warning | Open GLPI problem on a modelled asset |
+| `monitoring-missing` | warning | Member of a pull monitoring aspect (or `monitor:` set) but Prometheus has no target |
+| `inventory-missing` | warning | A server, VM, network device, printer … in the model is not in GLPI |
+| `inventory-ip-mismatch` | warning | Model and GLPI disagree on the IP, so firewall rules may point to the wrong host |
+| `inventory-inactive` | warning | The model uses an asset GLPI calls retired / decommissioning / in stock |
+| `status-stale` | warning | The sync has not run for longer than `maxAgeHours` (GLPI, default 24) / `maxAgeMinutes` (Prometheus, default 30) |
+| `inventory-unmodelled`, `monitoring-unmodelled` | info | Active GLPI assets / Prometheus targets nobody modelled (shadow IT, forgotten servers) |
+| `inventory-stale`, `profile-count`, `risk-change-done` | info | Agent not reporting for `staleDays` · device profile count differs from GLPI · the GLPI change of an open risk is done – verify and close the risk |
+
+Risks can cover live findings like any other, e.g. to accept that `sftp-gw` is deliberately not in GLPI.
+
 ### Views
 
 | View | Shows | Use it for |
@@ -367,6 +460,10 @@ schema/             JSON schema for editor support
 src/model/          parser, resolver, checks, derived views (no browser deps; used by CLI, viewer and tests)
 src/cli/check.ts    CI entry point
 src/cli/rules.ts    required firewall flows (table / CSV)
+src/cli/devices.ts  target configuration per device profile
+src/cli/sync.ts     live status from GLPI / Prometheus / Alertmanager
+src/sync/           API clients (GLPI REST, Prometheus, Alertmanager)
+status/             live status written by npm run sync (demo data in this repo)
 src/viewer/         React + SVG viewer, ELK for hierarchical layout
 tests/              vitest
 ```
@@ -374,6 +471,7 @@ tests/              vitest
 ## Ideas / next steps
 
 * Importers that generate `firewall.yaml` from the real firewall config (FortiGate, Palo Alto, Check Point, OPNsense/pfSense, iptables/nftables exports), so the checks compare **deployed** rules with the model.
-* Importers for inventory (vCenter, NetBox, CMDB) to generate hosts, VMs and IPs.
+* Intune compliance per device (Graph API) next to the GLPI inventory, so `device-baseline` can be checked per laptop and not only per profile.
+* A timeline of past changes and incidents per element (from GLPI).
 * Manual layout hints saved back to git, saved views per audience (ops, security, dev).
 * Show diffs between git revisions in the viewer (what does this PR open up?).
