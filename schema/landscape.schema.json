@@ -207,6 +207,13 @@
             "normal",
             "wide"
           ]
+        },
+        "detail": {
+          "enum": [
+            "simple",
+            "detailed"
+          ],
+          "description": "Default amount of detail in the viewer"
         }
       }
     }

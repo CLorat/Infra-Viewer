@@ -5,6 +5,7 @@ import type { Analysis, Severity } from '../model/types';
 import { absoluteBoxes, BADGE_H, countDescendants, HEADER_H, ROOT, ROW_H, visibleInterfaces, ZONE_HEADER, type AspectBadge, type EdgeInfo, type TreeNode } from './graph';
 import { IconTile, KIND_ICON, SvgIcon, TRUST_ICON } from './icons';
 import type { LiveMark } from './ops';
+import type { Display } from './display';
 import { CONNECTION_COLORS, CONNECTION_DASH, EXPOSURE_STYLE, KIND_COLOR, SEVERITY_COLOR, TRUST_STYLE } from './theme';
 
 export type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null;
@@ -41,6 +42,9 @@ interface Props {
   tint?: Map<string, string>;
   /** Live status per node (Prometheus health, alerts, GLPI tickets). */
   live?: Map<string, LiveMark>;
+  display?: Pick<Display, 'interfaces' | 'aspectBadges' | 'findingBadges'>;
+  /** Pixels on the left covered by the rail and open panels – fitting keeps clear of them. */
+  insetLeft?: number;
   /** Changing this re-fits the view (e.g. when switching between views). */
   fitKey?: string;
   onSelect(sel: Selection): void;
@@ -64,11 +68,13 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
 
   const fit = useCallback(() => {
     if (!layout || !wrap.current) return;
-    const W = wrap.current.clientWidth;
+    const full = wrap.current.clientWidth;
+    const left = Math.min(props.insetLeft ?? 0, full * 0.4);
+    const W = full - left;
     const H = wrap.current.clientHeight;
     const k = clamp(Math.min(W / (layout.width ?? 1), H / (layout.height ?? 1)) * 0.95, 0.05, 2);
-    setT({ k, x: (W - (layout.width ?? 0) * k) / 2, y: (H - (layout.height ?? 0) * k) / 2 });
-  }, [layout]);
+    setT({ k, x: left + (W - (layout.width ?? 0) * k) / 2, y: (H - (layout.height ?? 0) * k) / 2 });
+  }, [layout, props.insetLeft]);
 
   const focus = useCallback(
     (id: string) => {
@@ -92,13 +98,13 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       const y0 = Math.min(...bs.map((b) => b.y));
       const x1 = Math.max(...bs.map((b) => b.x + b.w));
       const y1 = Math.max(...bs.map((b) => b.y + b.h));
-      const left = wrap.current.clientWidth > 1100 ? 350 : 0;
+      const left = Math.min(props.insetLeft ?? 0, wrap.current.clientWidth * 0.4);
       const W = wrap.current.clientWidth - left;
       const H = wrap.current.clientHeight;
       const k = clamp(Math.min(W / (x1 - x0 + 120), H / (y1 - y0 + 120), 1.4), 0.1, 2);
       setT({ k, x: left + W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k });
     },
-    [boxes],
+    [boxes, props.insetLeft],
   );
 
   const zoomBy = useCallback((f: number, cx?: number, cy?: number) => {
@@ -240,7 +246,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     const color = KIND_COLOR[e.kind] ?? '#475569';
     const tintC = props.tint?.get(e.id);
     const ifaceY0 = expanded ? ZONE_HEADER + 4 : HEADER_H;
-    const ifaces = visibleInterfaces(e).map((i, idx) => {
+    const ifaces = visibleInterfaces(e, props.display?.interfaces !== false).map((i, idx) => {
       const ex = EXPOSURE_STYLE[i.exposure];
       const y = ifaceY0 + idx * ROW_H;
       const isExposed = exposed[e.id]?.interfaces.includes(i.id);
@@ -258,7 +264,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
         </g>
       );
     });
-    const aspectRow = (aspectBadges.get(e.id) ?? []).map((b, i) => (
+    const aspectRow = (props.display?.aspectBadges === false ? [] : (aspectBadges.get(e.id) ?? [])).map((b, i) => (
       <g key={b.aspect.id} transform={`translate(${14 + i * 22}, ${h - BADGE_H / 2 - 3})`} className={`aspect-badge${b.gap ? ' gap' : ''}`}>
         <title>
           {b.gap ? `Gap: should be covered by “${b.aspect.name}” but is not` : b.aspect.name}
@@ -280,7 +286,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
         )}
       </g>
     ) : null;
-    const badges = (
+    const badges = props.display?.findingBadges === false ? null : (
       <g transform={`translate(${w - 8}, -8)`}>
         {sev && (sev.error || sev.warning) ? (
           <g>
@@ -381,9 +387,23 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     const color = worst === 'error' ? SEVERITY_COLOR.error : isSel ? '#0f172a' : base;
     colorsUsed.add(color);
     const dash = info.types.length === 1 ? CONNECTION_DASH[info.types[0]] : undefined;
-    const lbl = le.labels?.[0];
+    // no label from the layout (labels off): put one on the middle segment when needed
+    const lbl =
+      le.labels?.[0] ??
+      (() => {
+        const pts = (le.sections ?? []).flatMap((s: ElkEdgeSection) => [s.startPoint, ...(s.bendPoints ?? []), s.endPoint]);
+        if (pts.length < 2) return undefined;
+        let best = 0;
+        let bi = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const len = Math.abs(pts[i + 1].x - pts[i].x) + Math.abs(pts[i + 1].y - pts[i].y);
+          if (len > best) (best = len), (bi = i);
+        }
+        const width = Math.ceil(info.label.length * 6.4) + 8;
+        return { text: info.label, width, height: 16, x: (pts[bi].x + pts[bi + 1].x) / 2 - width / 2, y: (pts[bi].y + pts[bi + 1].y) / 2 - 8 };
+      })();
     const dim = dimEdge(info.id);
-    const showLabel = detail || isSel || (emphasis.edges?.has(info.id) ?? false);
+    const showLabel = (detail && !!le.labels?.length) || isSel || (emphasis.edges?.has(info.id) ?? false);
     const filteredByFw = info.connections.some((c) => analysis.connectionFiltered[c.id]);
     return (
       <g key={info.id} className={`edge${dim ? ' dim' : ''}${isSel ? ' selected' : ''}`} onClick={click(() => onSelect({ kind: 'edge', id: info.id }))}>

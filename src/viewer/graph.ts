@@ -28,20 +28,25 @@ export interface SystemFilter {
   neighbours: boolean;
   /** Show elements marked `layout: { hidden: true }`. */
   showHidden: boolean;
+  /** Isolated focus (a selected system, process, role, risk …): only these (+ neighbours). Wins over only / hidden. */
+  focus?: Set<string> | null;
 }
 
 /** Elements to draw, or null when nothing is filtered. Hosts of visible elements are kept by buildTree. */
 export function visibleElements(a: Analysis, f: SystemFilter): Set<string> | null {
   const els = a.landscape.elements;
   const marked = els.some((e) => e.layout?.hidden);
-  if (!f.only.size && !f.hidden.size && (f.showHidden || !marked)) return null;
+  const focus = f.focus?.size ? f.focus : null;
+  if (!focus && !f.only.size && !f.hidden.size && (f.showHidden || !marked)) return null;
   const vis = new Set<string>();
-  const allowed = (e: Element) => f.showHidden || !e.layout?.hidden;
+  const allowed = (e: Element) => f.showHidden || !e.layout?.hidden || !!focus?.has(e.id);
   for (const e of els) {
     if (!allowed(e)) continue;
-    if (f.only.size ? e.systems.some((s) => f.only.has(s)) : !(e.systems.length && e.systems.every((s) => f.hidden.has(s)))) vis.add(e.id);
+    if (focus) {
+      if (focus.has(e.id)) vis.add(e.id);
+    } else if (f.only.size ? e.systems.some((s) => f.only.has(s)) : !(e.systems.length && e.systems.every((s) => f.hidden.has(s)))) vis.add(e.id);
   }
-  if (f.only.size && f.neighbours) {
+  if ((focus || f.only.size) && f.neighbours) {
     const byId = new Map(els.map((e) => [e.id, e]));
     const extra = new Set<string>();
     for (const c of a.landscape.connections) {
@@ -158,7 +163,7 @@ export const ZONE_HEADER = 34;
 export const BADGE_H = 22;
 
 /** Interfaces drawn on the node (aspect-generated ones are only listed in the sidebar). */
-export const visibleInterfaces = (e: Element) => e.interfaces.filter((i) => !i.aspect);
+export const visibleInterfaces = (e: Element, show = true) => (show ? e.interfaces.filter((i) => !i.aspect) : []);
 
 export interface AspectBadge {
   aspect: Aspect;
@@ -197,6 +202,10 @@ export interface ViewState {
   aspects: Set<string>;
   direction: 'RIGHT' | 'DOWN';
   spacing?: 'compact' | 'normal' | 'wide';
+  /** Presentation (default: all shown). */
+  interfaces?: boolean;
+  edgeLabels?: boolean;
+  aspectBadges?: boolean;
 }
 
 const elk = new ELK();
@@ -250,7 +259,7 @@ export function buildEdges(a: Analysis, tree: Map<string, TreeNode>, view: ViewS
     const rt = rankOf(t);
     const reversed = rs >= 0 && rt >= 0 && rs > rt;
     // reversed edges attach to the node, not the (west-side) interface port
-    const port = !reversed && t === c.to && c.toInterface ? `${c.to}::${c.toInterface}` : undefined;
+    const port = view.interfaces !== false && !reversed && t === c.to && c.toInterface ? `${c.to}::${c.toInterface}` : undefined;
     const key = `${s}|${t}|${port ?? ''}`;
     let g = groups.get(key);
     if (!g) {
@@ -275,8 +284,8 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
     const n = tree.get(id)!;
     const isCollapsed = view.collapsed.has(id);
     const showChildren = n.children.length > 0 && !isCollapsed;
-    const ifaces = n.element ? visibleInterfaces(n.element) : [];
-    const badgeH = badges.has(id) ? BADGE_H : 0;
+    const ifaces = n.element ? visibleInterfaces(n.element, view.interfaces !== false) : [];
+    const badgeH = view.aspectBadges !== false && badges.has(id) ? BADGE_H : 0;
     const ports = ifaces.map((i, idx) => ({
       id: `${id}::${i.id}`,
       width: 8,
@@ -330,7 +339,7 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
     id: e.id,
     sources: e.reversed ? [e.target] : [e.source],
     targets: e.reversed ? [e.source] : [e.targetPort ?? e.target],
-    labels: [{ id: `${e.id}_l`, text: e.label, width: textWidth(e.label), height: 16 }],
+    labels: view.edgeLabels === false ? [] : [{ id: `${e.id}_l`, text: e.label, width: textWidth(e.label), height: 16 }],
   }));
 
   // layout hints "after" / "before": invisible edges that only steer the layering

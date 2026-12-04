@@ -10,6 +10,7 @@ title: Webshop – On-Premise Datacenter FRA-1
 diagram:
   direction: right                  # right | down  (⇢ / ⇣ in the viewer)
   spacing: normal                   # compact | normal | wide
+  detail: simple                    # simple | detailed – what the viewer shows at first (Display menu)
 
 # Where live data comes from. `npm run sync` reads them into status/ (tokens via
 # environment variables, never here); the viewer and `npm run check -- --status`

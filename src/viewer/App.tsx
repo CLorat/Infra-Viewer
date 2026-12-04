@@ -7,6 +7,7 @@ import { flowsCsv, serverView, systemView } from '../model/views';
 import type { SourceFile } from '../model/resolve';
 import type { Analysis, CiaDim, ConnectionType, Finding, Risk, Severity, Status } from '../model/types';
 import { age, liveMarks, OpsPanel } from './ops';
+import { DISPLAY_LABEL, loadDisplay, PRESETS, presetOf, saveDisplay, type DetailLevel, type Display } from './display';
 import { CIA_COLOR, CiaChips, RisksPanel } from './governance';
 import { Canvas, type CanvasHandle, type Emphasis, type Selection } from './Canvas';
 import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT, visibleElements, type SystemFilter } from './graph';
@@ -25,8 +26,17 @@ export function App() {
   /** The analysis as seen by the current view (network = as modelled, systems / servers = derived). */
   const analysis = useMemo(() => (viewMode === 'systems' ? systemView(base) : viewMode === 'servers' ? serverView(base) : base), [base, viewMode]);
   const [systemFocus, setSystemFocus] = useState<string | null>(null);
-  const [bottom, setBottom] = useState<'checks' | 'flows' | 'risks' | 'ops' | null>('checks');
-  const [showLive, setShowLive] = useState(true);
+  const [bottom, setBottom] = useState<'checks' | 'flows' | 'risks' | 'ops' | null>(null);
+  const [display, setDisplay] = useState<Display>(() => loadDisplay(initial.landscape.diagram?.detail));
+  const updateDisplay = (d: Display | null) => {
+    saveDisplay(d);
+    const next = d ?? loadDisplay(base.landscape.diagram?.detail);
+    // ports and labels change the box sizes → the layout is rebuilt; fit it once it is there
+    if (next.interfaces !== display.interfaces || next.edgeLabels !== display.edgeLabels) setRefit(true);
+    setDisplay(next);
+  };
+  const preset = presetOf(display);
+  const [showDisplay, setShowDisplay] = useState(false);
   const [showAccepted, setShowAccepted] = useState(false);
   const [ciaColor, setCiaColor] = useState<CiaDim | null>(null);
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('all');
@@ -52,7 +62,7 @@ export function App() {
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const [aspectsOn, setAspectsOn] = useState<Set<string>>(new Set());
   const [aspectFocus, setAspectFocus] = useState<string | null>(null);
-  const [showAspects, setShowAspects] = useState(true);
+  const [showAspects, setShowAspects] = useState(false);
   const [showAccess, setShowAccess] = useState(false);
   const canvas = useRef<CanvasHandle>(null);
 
@@ -95,10 +105,25 @@ export function App() {
   }, []);
 
   const ix = useMemo(() => new Index(analysis.landscape), [analysis]);
-  const visible = useMemo(() => visibleElements(analysis, filter), [analysis, filter]);
+  // isolated focus: a selected system / process / role / risk / aspect shows only its parts
+  const focusKey = display.isolate ? (systemFocus ?? (aspectFocus ? `aspect:${aspectFocus}` : null)) : null;
+  const focusSet = useMemo(() => {
+    if (!focusKey) return null;
+    if (focusKey.startsWith('aspect:')) {
+      const asp = analysis.landscape.aspects.find((x) => x.id === focusKey.slice(7));
+      return asp ? new Set([...asp.members, ...asp.gaps, ...(asp.target ? [asp.target] : [])]) : null;
+    }
+    const m = focusTargets(focusKey).members;
+    return m.length ? new Set(m) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey, analysis]);
+  const visible = useMemo(() => visibleElements(analysis, { ...filter, focus: focusSet }), [analysis, filter, focusSet]);
   const tree = useMemo(() => buildTree(analysis, visible), [analysis, visible]);
   const spacing = base.landscape.diagram?.spacing;
-  const view = useMemo(() => ({ collapsed, types, direction, aspects: aspectsOn, spacing }), [collapsed, types, direction, aspectsOn, spacing]);
+  const view = useMemo(
+    () => ({ collapsed, types, direction, aspects: aspectsOn, spacing, interfaces: display.interfaces, edgeLabels: display.edgeLabels, aspectBadges: display.aspectBadges }),
+    [collapsed, types, direction, aspectsOn, spacing, display.interfaces, display.edgeLabels, display.aspectBadges],
+  );
   const toggleSystem = (kind: 'hidden' | 'only', id: string) =>
     setFilter((f) => {
       const set = new Set(f[kind]);
@@ -112,6 +137,19 @@ export function App() {
   const markedHidden = base.landscape.elements.filter((e) => e.layout?.hidden).length;
   const filterActive = filter.only.size > 0 || filter.hidden.size > 0 || filter.showHidden;
   const sysName = (id: string) => base.landscape.systems.find((x) => x.id === id)?.name ?? id;
+  const focusLabel = (key: string) => {
+    const [kind, ...rest] = key.split(':');
+    const id = rest.join(':');
+    const L = base.landscape;
+    if (!rest.length) return sysName(key);
+    if (kind === 'process') return L.processes.find((x) => x.id === id)?.name ?? id;
+    if (kind === 'role') return `role ${L.roles.find((x) => x.id === id)?.name ?? id}`;
+    if (kind === 'profile') return L.profiles.find((x) => x.id === id)?.name ?? id;
+    if (kind === 'risk') return `risk ${id}`;
+    if (kind === 'aspect') return L.aspects.find((x) => x.id === id)?.name ?? id;
+    if (kind === 'els') return 'the affected elements';
+    return id;
+  };
   const badges = useMemo(() => aspectBadges(analysis), [analysis]);
   const aspects = analysis.landscape.aspects ?? [];
   const switchView = (v: ViewMode) => {
@@ -120,13 +158,13 @@ export function App() {
     setSelection(null);
     setAspectFocus(null);
     // each view opens the panels that matter for it
-    setShowSystems(v === 'systems');
-    setShowAspects(v === 'network');
+    setShowSystems(v !== 'servers');
     if (v === 'servers') setBottom('flows');
     else if (bottom === 'flows') setBottom('checks');
   };
   /** What a focus key (system id, "process:<id>", "risk:<id>") highlights. */
-  const focusTargets = (key: string | null): { members: string[]; systems: string[] } => {
+  // (a function declaration: hoisted, the isolated focus above needs it)
+  function focusTargets(key: string | null): { members: string[]; systems: string[] } {
     if (!key) return { members: [], systems: [] };
     const l = analysis.landscape;
     const sysMembers = (ids: string[]) => ids.flatMap((sid) => l.systems.find((x) => x.id === sid)?.members ?? []);
@@ -151,13 +189,15 @@ export function App() {
       return { members: [...new Set([...r.elements, ...fromFindings, ...sysMembers(r.systems)])], systems: r.systems };
     }
     return { members: sysMembers([key]), systems: [key] };
-  };
+  }
   const focusSystem = (id: string | null) => {
     setSystemFocus(id);
     setAspectFocus(null);
     setSelection(null);
     const t = focusTargets(id);
-    if (t.members.length) {
+    if (display.isolate) {
+      setRefit(true); // the diagram is rebuilt with only these parts – fit once it is there
+    } else if (t.members.length) {
       // the system's own box(es) in the systems view, else its members wherever they run
       const groups = analysis.landscape.zones.filter((z) => z.display?.systems.some((s) => t.systems.includes(s))).map((z) => z.id);
       const ids = t.members.filter((m) => tree.has(m)).map((m) => representative(tree, collapsed, m));
@@ -169,6 +209,7 @@ export function App() {
     setAspectFocus(id);
     setSelection(null);
     if (id) setAspectsOn((prev) => new Set([...prev, id]));
+    if (display.isolate) setRefit(true);
   };
   const edges = useMemo(() => buildEdges(analysis, tree, view), [analysis, tree, view]);
   const edgeMap = useMemo(() => new Map(edges.map((e) => [e.id, e])), [edges]);
@@ -196,6 +237,12 @@ export function App() {
     if (firstFilter.current) firstFilter.current = false;
     else setRefit(true);
   }, [filter]);
+  // entering or leaving an isolated focus rebuilds the diagram → fit it once it is there
+  const firstFocus = useRef(true);
+  useEffect(() => {
+    if (firstFocus.current) firstFocus.current = false;
+    else setRefit(true);
+  }, [focusSet]);
   useEffect(() => {
     if (elk && refitAfter.current !== undefined && elk !== refitAfter.current) {
       refitAfter.current = undefined;
@@ -410,7 +457,7 @@ export function App() {
     for (const e of analysis.landscape.elements) if (e.cia) m.set(e.id, CIA_COLOR[e.cia[ciaColor]]);
     return m;
   }, [analysis, ciaColor]);
-  const live = useMemo(() => (showLive ? liveMarks(analysis, base) : new Map()), [analysis, base, showLive]);
+  const live = useMemo(() => (display.live ? liveMarks(analysis, base) : new Map()), [analysis, base, display.live]);
   const ops = base.ops;
   const firing = ops?.monitoring?.alerts.filter((a) => a.state === 'firing').length ?? 0;
   const downCount = ops?.monitoring?.targets.filter((t) => t.health === 'down').length ?? 0;
@@ -437,20 +484,6 @@ export function App() {
             <HtmlIcon name="server" size={14} /> Servers
           </button>
         </div>
-        <div className="group">
-          <button className={mode === 'exposure' ? 'active danger' : ''} onClick={() => setMode((m) => (m === 'exposure' ? 'all' : 'exposure'))} title="Highlight what is reachable from the internet and what those elements talk to">
-            🌐 Attack surface
-          </button>
-        </div>
-        {l.processes.length > 0 && (
-          <div className="group" title="Colour elements by their protection needs (from the business processes)">
-            {(['c', 'i', 'a'] as CiaDim[]).map((d) => (
-              <button key={d} className={ciaColor === d ? 'active' : ''} onClick={() => setCiaColor((x) => (x === d ? null : d))} title={{ c: 'Confidentiality', i: 'Integrity', a: 'Availability' }[d]}>
-                {d.toUpperCase()}
-              </button>
-            ))}
-          </div>
-        )}
         <div className="group" title="Level of detail">
           <button onClick={() => setLevel('zones')} title={viewMode === 'systems' ? 'Only systems – shows system-to-system traffic' : 'Only zones – shows zone-to-zone traffic'}>
             {viewMode === 'systems' ? 'Boxes' : 'Zones'}
@@ -465,39 +498,63 @@ export function App() {
           </button>
         </div>
         <div className="group">
-          <button onClick={() => setDirection((d) => (d === 'RIGHT' ? 'DOWN' : 'RIGHT'))} title="Layout direction">
-            {direction === 'RIGHT' ? '⇢' : '⇣'}
+          <button className={mode === 'exposure' ? 'active danger' : ''} onClick={() => setMode((m) => (m === 'exposure' ? 'all' : 'exposure'))} title="Highlight what is reachable from the internet and what those elements talk to">
+            🌐 Attack surface
           </button>
-          <button onClick={() => canvas.current?.zoom(1 / 1.25)} title="Zoom out">
-            −
+        </div>
+        <div className="group display-menu">
+          <button className={showDisplay ? 'active' : ''} onClick={() => setShowDisplay((x) => !x)} title="What the diagram shows">
+            <HtmlIcon name="sliders-horizontal" size={14} /> Display{preset ? `: ${preset}` : ''} ▾
           </button>
-          <button onClick={() => canvas.current?.zoom(1.25)} title="Zoom in">
-            +
-          </button>
-          <button onClick={() => canvas.current?.fit()} title="Fit to screen (F)">
-            ⤢
-          </button>
-          <button onClick={() => setShowLegend((s) => !s)} className={showLegend ? 'active' : ''}>
-            Legend
-          </button>
-          {analysis.landscape.systems.length > 0 && (
-            <button onClick={() => setShowSystems((s) => !s)} className={showSystems ? 'active' : ''}>
-              Systems
-            </button>
+          {showDisplay && (
+            <div className="dropdown" onMouseLeave={() => setShowDisplay(false)}>
+              <div className="seg">
+                {(['simple', 'detailed'] as DetailLevel[]).map((k) => (
+                  <button key={k} className={preset === k ? 'active' : ''} onClick={() => updateDisplay({ ...PRESETS[k] })}>
+                    {k}
+                  </button>
+                ))}
+              </div>
+              {(Object.keys(DISPLAY_LABEL) as Array<keyof Display>)
+                .filter((k) => k !== 'live' || ops)
+                .map((k) => (
+                  <label key={k}>
+                    <input type="checkbox" checked={display[k]} onChange={() => updateDisplay({ ...display, [k]: !display[k] })} /> {DISPLAY_LABEL[k]}
+                  </label>
+                ))}
+              {l.processes.length > 0 && (
+                <div className="row" title="Colour elements by their protection needs (from the business processes)">
+                  Colour by
+                  <div className="seg">
+                    {([null, 'c', 'i', 'a'] as Array<CiaDim | null>).map((d) => (
+                      <button key={d ?? 'none'} className={ciaColor === d ? 'active' : ''} onClick={() => setCiaColor(d)} title={d ? { c: 'Confidentiality', i: 'Integrity', a: 'Availability' }[d] : 'Kind'}>
+                        {d ? d.toUpperCase() : 'kind'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="row">
+                Direction
+                <div className="seg">
+                  <button className={direction === 'RIGHT' ? 'active' : ''} onClick={() => setDirection('RIGHT')}>
+                    ⇢ right
+                  </button>
+                  <button className={direction === 'DOWN' ? 'active' : ''} onClick={() => setDirection('DOWN')}>
+                    ⇣ down
+                  </button>
+                </div>
+              </div>
+              <div className="row">
+                <button className="link" onClick={exportSvg}>
+                  ⤓ Export SVG
+                </button>
+                <button className="link" onClick={() => updateDisplay(null)} title="Forget the choice of this browser and use the model's default (diagram.detail)">
+                  reset
+                </button>
+              </div>
+            </div>
           )}
-          {base.landscape.roles.length > 0 && (
-            <button onClick={() => setShowAccess((s) => !s)} className={showAccess ? 'active' : ''} title="Roles and device profiles">
-              Access
-            </button>
-          )}
-          {aspects.length > 0 && (
-            <button onClick={() => setShowAspects((s) => !s)} className={showAspects ? 'active' : ''} title="SOC, AD, monitoring, backup … – concerns that touch many systems">
-              Cross-cutting
-            </button>
-          )}
-          <button onClick={exportSvg} title="Download as SVG">
-            ⤓ SVG
-          </button>
         </div>
         {viewMode === 'servers' && (
           <button className={`flows-btn ${bottom === 'flows' ? 'active' : ''}`} onClick={() => setBottom((b) => (b === 'flows' ? null : 'flows'))}>
@@ -513,11 +570,6 @@ export function App() {
             <HtmlIcon name="activity" size={14} /> Ops
             {firing + downCount > 0 && <span className="gap-count">{firing + downCount}</span>}
           </button>
-          {ops && (
-            <button className={showLive ? 'active' : ''} onClick={() => setShowLive((x) => !x)} title="Show live status on the diagram (health, alerts, problems, changes)">
-              Live
-            </button>
-          )}
         </div>
         {l.risks.length > 0 && (
           <button className={`flows-btn ${bottom === 'risks' ? 'active' : ''}`} onClick={() => setBottom((b) => (b === 'risks' ? null : 'risks'))} title="Risk register">
@@ -553,12 +605,25 @@ export function App() {
           badges={badges}
           tint={tint}
           live={live}
+          display={display}
+          insetLeft={54 + (showSystems || showAccess || showAspects || showLegend ? 342 : 0)}
           fitKey={viewMode}
           onSelect={setSelection}
           onToggle={toggle}
         />
 
-        {(filterActive || markedHidden > 0) && (
+        {focusSet && (
+          <div className="filter-banner focus">
+            Showing only <b>{focusLabel(focusKey!)}</b>
+            <label>
+              <input type="checkbox" checked={filter.neighbours} onChange={() => setFilter((f) => ({ ...f, neighbours: !f.neighbours }))} /> with neighbours
+            </label>
+            <button className="link" onClick={() => (focusSystem(null), focusAspect(null))}>
+              show everything
+            </button>
+          </div>
+        )}
+        {!focusSet && (filterActive || markedHidden > 0) && (
           <div className="filter-banner">
             {filter.only.size > 0 && (
               <>
@@ -585,6 +650,41 @@ export function App() {
             )}
           </div>
         )}
+        <nav className="rail">
+          {analysis.landscape.systems.length > 0 && (
+            <button onClick={() => setShowSystems((s) => !s)} className={showSystems ? 'active' : ''} title="Systems and business processes">
+              <HtmlIcon name="layout-grid" size={16} />
+              <span>Systems</span>
+            </button>
+          )}
+          {base.landscape.roles.length > 0 && (
+            <button onClick={() => setShowAccess((s) => !s)} className={showAccess ? 'active' : ''} title="Roles and device profiles">
+              <HtmlIcon name="users" size={16} />
+              <span>Access</span>
+            </button>
+          )}
+          {aspects.length > 0 && (
+            <button onClick={() => setShowAspects((s) => !s)} className={showAspects ? 'active' : ''} title="SOC, AD, monitoring, backup … – concerns that touch many systems">
+              <HtmlIcon name="layers" size={16} />
+              <span>Cross</span>
+            </button>
+          )}
+          <button onClick={() => setShowLegend((s) => !s)} className={showLegend ? 'active' : ''} title="Legend and connection-type filter">
+            <HtmlIcon name="info" size={16} />
+            <span>Legend</span>
+          </button>
+        </nav>
+        <div className="zoom-ctl" style={selection ? { right: 414 } : undefined}>
+          <button onClick={() => canvas.current?.zoom(1 / 1.25)} title="Zoom out (wheel)">
+            −
+          </button>
+          <button onClick={() => canvas.current?.zoom(1.25)} title="Zoom in (wheel)">
+            +
+          </button>
+          <button onClick={() => canvas.current?.fit()} title="Fit to screen (F)">
+            ⤢
+          </button>
+        </div>
         <div className="left-panels">
         {showSystems && analysis.landscape.systems.length > 0 && (
           <div className="panel aspects">

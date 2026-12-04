@@ -80,6 +80,8 @@ export interface LayoutHints {
 export interface DiagramSpec {
   direction?: 'right' | 'down';
   spacing?: 'compact' | 'normal' | 'wide';
+  /** Default amount of detail in the viewer (each browser can change it). */
+  detail?: 'simple' | 'detailed';
 }
 
 export interface ZoneSpec {

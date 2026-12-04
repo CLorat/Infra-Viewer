@@ -246,6 +246,8 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       else if (d.direction) diagram.direction = d.direction;
       if (d.spacing && !['compact', 'normal', 'wide'].includes(d.spacing)) warn('invalid-value', 'diagram.spacing must be compact, normal or wide', [], file);
       else if (d.spacing) diagram.spacing = d.spacing;
+      if (d.detail && d.detail !== 'simple' && d.detail !== 'detailed') warn('invalid-value', 'diagram.detail must be simple or detailed', [], file);
+      else if (d.detail) diagram.detail = d.detail;
     }
     for (const z of data.zones ?? []) addZone(z, file);
     for (const e of data.elements ?? []) addElement(e, file);

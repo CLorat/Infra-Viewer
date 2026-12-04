@@ -190,7 +190,7 @@ processes:
 3. **Component → server:** a VM or host gets the maximum of everything running on it.
 4. **Overrides:** `cia:` on a system or element can always raise a value. Lowering it requires `ciaReason:` ("12 spare printers on site"); otherwise a `cia-lowered` warning is reported and the inherited value is kept.
 
-The viewer explains every value ("availability very high, from Outbound shipping → WMS (legacy)"). The **C / I / A** toolbar buttons colour the diagram by protection need, and clicking a process highlights everything it depends on. Declare `redundancy: none | active-passive | active-active | cluster` on components so single points of failure can be checked.
+The viewer explains every value ("availability very high, from Outbound shipping → WMS (legacy)"). **Display → Colour by C / I / A** colours the diagram by protection need, and clicking a process highlights everything it depends on. Declare `redundancy: none | active-passive | active-active | cluster` on components so single points of failure can be checked.
 
 ### Risks
 
@@ -346,7 +346,7 @@ For each asset it reads the IP addresses, operating system, state, serial number
   * changes, open and recently closed, each linking to GLPI.
 
   Click a row to highlight the affected elements.
-* **Live** puts a badge on every element:
+* **Display → Live status badges** puts a badge on every element:
   * a dot: Prometheus health is green, partly down amber, down red
   * 🔔 firing alerts
   * ⚠ open problems
@@ -380,6 +380,7 @@ The layout is automatic (ELK, layered). There are no coordinates in git, so diag
 diagram:                       # defaults, in any file
   direction: right             # right | down   (⇢ / ⇣ in the viewer)
   spacing: normal              # compact | normal | wide
+  detail: simple               # simple | detailed – default of the Display menu (see Viewer)
 
 zones:
   - id: backup
@@ -498,14 +499,33 @@ A source CIDR that is not inside any known zone is treated as **untrusted** (int
 
 ## Viewer
 
+The diagram starts **simple** so it stays readable; turn on what you need in the **Display** menu (top right):
+
+| Option | simple | detailed |
+|---|---|---|
+| Interfaces on boxes (ports with their protocol) | – | ✓ |
+| Port labels on lines (shown on the selected line anyway) | – | ✓ |
+| Cross-cutting badges (monitoring, backup, logging … dots) | – | ✓ |
+| Finding counters | ✓ | ✓ |
+| Live status badges (GLPI / Prometheus) | – | ✓ |
+| **Selecting a system shows only its parts** | ✓ | ✓ |
+
+The choice is saved per browser; *reset* goes back to the model's `diagram.detail`. Colour by kind / C / I / A, direction and SVG export are in the same menu.
+
+**Isolate a selection.** With *Selecting a system shows only its parts* on, clicking a system, process, role, risk or cross-cutting concern redraws the diagram with only its parts, their hosts and zones, and (*with neighbours*) what they talk to directly. The banner at the top says what is shown; *show everything* or `Esc` brings the full picture back. Turn the option off to only highlight the parts in the full diagram instead.
+
+The panels (Systems, Access, Cross-cutting, Legend) open from the rail on the left, so they do not cover the diagram unless you want them. Zoom buttons (−, +, fit) sit bottom right.
+
+![simple display, isolated on WMS (new)](docs/isolate.png)
+
 * **Layout**: zones are placed left to right (`⇢`) or top to bottom (`⇣`) **in the order they are declared**, e.g. Internet → DMZ → App → DB → Management. Connections against that order (outbound to the internet, monitoring scrapes …) are drawn backwards, with the arrowhead at the start of the line.
-* **Pan**: drag the background or scroll with a trackpad. **Zoom**: mouse wheel or pinch, `+`/`−` buttons, `F` to fit.
+* **Pan**: drag the background or scroll with a trackpad. **Zoom**: mouse wheel or pinch, the −/+/⤢ buttons bottom right, `F` to fit.
 * **Zoom levels**: *Zones* shows only zone-to-zone traffic, *Hosts* collapses hosts and clusters, *All* shows everything. Double-click any container to collapse or expand it. Edges are aggregated onto the visible parent.
 * **Attack surface**: highlights everything reachable from the internet (🌐) and how many hops downstream (`+n`) each element is.
 * **Click** an element, zone or edge for details: interfaces with the rules that open them, incoming and outgoing connections with the allowing rules, findings, metadata and links.
-* **Systems panel**: click a system to highlight its parts and zoom to them; **only** / **👁** filter the diagram (see *Layout hints and filters*). Elements show the systems they belong to in the sidebar.
+* **Systems panel**: click a system to isolate it (or highlight it, see above); **only** / **👁** filter the diagram (see *Layout hints and filters*). Elements show the systems they belong to in the sidebar.
 * **Checks panel**: click a finding to jump to it. **Search** (`/`) by name, id, tag, tech, owner or IP.
-* **Legend**: lists the edge colours and lets you filter by connection type. **⤓ SVG** exports the current view.
+* **Legend**: lists the edge colours and lets you filter by connection type. **Display → Export SVG** exports the current view.
 
 ## Project layout
 

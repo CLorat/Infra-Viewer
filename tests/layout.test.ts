@@ -68,3 +68,19 @@ describe('system filter', () => {
     expect(withN.has('web')).toBe(true); // talks to db
   });
 });
+
+describe('isolate (focus on a selection)', () => {
+  it('shows the focused parts, plus neighbours if asked, even elements marked hidden', () => {
+    const v = visibleElements(a, f({ focus: new Set(['pick', 'mon']), neighbours: false }))!;
+    expect([...v].sort()).toEqual(['mon', 'pick']);
+    const n = visibleElements(a, f({ focus: new Set(['pick']) }))!;
+    expect([...n].sort()).toEqual(['db', 'pick']);
+  });
+
+  it('diagram.detail is read and validated', () => {
+    const ok = analyzeFiles([{ file: 'm.yaml', data: { diagram: { detail: 'detailed' } } }]);
+    expect(ok.landscape.diagram?.detail).toBe('detailed');
+    const bad = analyzeFiles([{ file: 'm.yaml', data: { diagram: { detail: 'busy' } } as unknown as LandscapeFile }]);
+    expect(bad.findings.some((x) => x.code === 'invalid-value')).toBe(true);
+  });
+});
