@@ -1,0 +1,119 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Who may access what, from which devices.
+#
+#   roles      what people in a role may use – membership is the AD / Entra group
+#   profiles   groups of client devices configured the same way (Intune profile, VLAN, VPN pool)
+#   baselines  device controls required by the protection needs a device can reach
+#   vpns       remote access (point-to-site) and site links (site-to-site)
+#
+# A personal device gets the roles of its users; a shared device (warehouse PC, kiosk)
+# carries its role itself. Every role access becomes a connection that the firewall
+# checks cover. `npm run check` also reports what a device network can reach beyond
+# what its roles need.
+
+zones:
+  - id: paw
+    name: Privileged Access Workstations
+    icon: shield-check
+    trust: high
+    vlan: 250
+    cidrs: [10.21.0.0/24]
+  - { id: wh-clients, parent: wh, name: Warehouse PCs, vlan: 420, trust: medium, cidrs: [10.40.20.0/24] }
+
+# cumulative: "high" needs everything from "normal" plus its own controls
+baselines:
+  normal: [edr, disk-encryption, patching]
+  high: [mfa, no-local-admin]
+  very-high: [usb-block, app-allowlist]
+
+profiles:
+  - id: office-laptop
+    name: Office laptops
+    kind: laptop
+    zone: office
+    count: 120
+    managedBy: intune
+    controls: [edr, disk-encryption, patching, mfa]        # what Intune enforces today
+
+  - id: admin-workstation
+    name: Admin workstations
+    kind: laptop
+    zone: paw
+    count: 6
+    managedBy: intune
+    controls: [edr, disk-encryption, patching, mfa, no-local-admin, usb-block, app-allowlist]
+
+  - id: warehouse-pc
+    name: Warehouse PCs
+    kind: desktop
+    zone: wh-clients
+    count: 15
+    shared: true                     # shift workers share them – the device carries the role
+    roles: [warehouse-worker]
+    managedBy: intune
+    controls: [edr, patching]
+
+roles:
+  - id: support-agent
+    name: Support agent
+    group: GG-Support
+    profiles: [office-laptop]
+    access:
+      - { to: admin-ui:https, encrypted: true, auth: ldap }
+      - { to: fs-01:public, type: data, access: read-write, encrypted: true, auth: kerberos }
+
+  - id: finance-clerk
+    name: Finance clerk
+    group: GG-Finance
+    profiles: [office-laptop]
+    software: [erp-client]
+    access:
+      - { to: erp:api, encrypted: true, auth: saml }
+      - { to: fs-01:finance, type: data, access: read, encrypted: true, auth: kerberos }
+
+  - id: soc-analyst
+    name: SOC analyst
+    group: GG-SOC
+    profiles: [office-laptop]
+    access:
+      - { to: siem:https, type: monitoring, encrypted: true, auth: ldap+mfa }
+
+  - id: it-admin
+    name: IT admin / SRE
+    group: GG-IT-Admins
+    privileged: true
+    profiles: [admin-workstation]
+    access:
+      - { to: bastion:ssh, type: management, encrypted: true, auth: ssh-cert }
+      - { to: grafana:http, type: monitoring, encrypted: false, auth: ldap }
+
+  - id: warehouse-worker
+    name: Warehouse worker
+    group: GG-Warehouse-Shift
+    software: [wms-client, tms-client]
+    access:
+      - { to: wms-api:https, encrypted: true, auth: oidc }
+      - { to: crossdock-planner:https, encrypted: true, auth: oidc }
+      - { to: tms-app:https, encrypted: true, auth: kerberos }
+
+vpns:
+  - id: remote-access
+    name: Remote access VPN
+    type: point-to-site
+    gateway: fw-perimeter
+    ike: ikev2
+    proposal: aes256gcm-prfsha384-ecp384
+    auth: [certificate, entra-mfa]
+    pools:                             # one pool per device profile, so the firewall can tell them apart
+      - { profile: office-laptop, cidr: 10.99.20.0/24, zone: vpn-office }
+      - { profile: admin-workstation, cidr: 10.99.10.0/24, zone: vpn-admin }
+
+  - id: s2s-hamburg
+    name: Site-to-site Frankfurt – Hamburg
+    type: site-to-site
+    ike: ikev2
+    proposal: aes256gcm-prfsha384-ecp384
+    sites:
+      - { gateway: fw-perimeter, zones: [dc], networks: [10.0.120.0/24] }
+      - { gateway: fw-site-hh, zones: [wh], networks: [10.40.0.0/16] }

@@ -41,6 +41,7 @@ export function App() {
   const [aspectsOn, setAspectsOn] = useState<Set<string>>(new Set());
   const [aspectFocus, setAspectFocus] = useState<string | null>(null);
   const [showAspects, setShowAspects] = useState(true);
+  const [showAccess, setShowAccess] = useState(false);
   const canvas = useRef<CanvasHandle>(null);
 
   // live reload when YAML files change (vite dev server)
@@ -75,6 +76,11 @@ export function App() {
     if (key.startsWith('process:')) {
       const p = l.processes.find((x) => x.id === key.slice(8));
       return { members: sysMembers(p?.systems ?? []), systems: p?.systems ?? [] };
+    }
+    if (key.startsWith('role:') || key.startsWith('profile:')) {
+      const roles = key.startsWith('role:') ? l.roles.filter((r) => r.id === key.slice(5)) : l.roles.filter((r) => r.profiles.includes(key.slice(8)));
+      const profs = key.startsWith('profile:') ? l.profiles.filter((p) => p.id === key.slice(8)) : l.profiles.filter((p) => roles.some((r) => r.profiles.includes(p.id)));
+      return { members: [...new Set([...profs.flatMap((p) => p.elements), ...roles.flatMap((r) => r.access.map((t) => t.split(':')[0]))])], systems: [] };
     }
     if (key.startsWith('risk:')) {
       const r = l.risks.find((x) => x.id === key.slice(5));
@@ -392,6 +398,11 @@ export function App() {
               Systems
             </button>
           )}
+          {base.landscape.roles.length > 0 && (
+            <button onClick={() => setShowAccess((s) => !s)} className={showAccess ? 'active' : ''} title="Roles and device profiles">
+              Access
+            </button>
+          )}
           {aspects.length > 0 && (
             <button onClick={() => setShowAspects((s) => !s)} className={showAspects ? 'active' : ''} title="SOC, AD, monitoring, backup … – concerns that touch many systems">
               Cross-cutting
@@ -501,6 +512,52 @@ export function App() {
                 ))}
               </>
             )}
+          </div>
+        )}
+        {showAccess && base.landscape.roles.length > 0 && (
+          <div className="panel aspects">
+            <div className="panel-head">
+              <h4>Roles</h4>
+              {systemFocus && /^(role|profile):/.test(systemFocus) && (
+                <button className="link small" onClick={() => focusSystem(null)}>
+                  clear focus
+                </button>
+              )}
+              <button className="close" onClick={() => setShowAccess(false)}>
+                ✕
+              </button>
+            </div>
+            {base.landscape.roles.map((r) => (
+              <div key={r.id} className={`aspect-row${systemFocus === 'role:' + r.id ? ' focused' : ''}`}>
+                <button className="aspect-name" onClick={() => focusSystem(systemFocus === 'role:' + r.id ? null : 'role:' + r.id)} title={`${r.group ?? ''}\n${r.access.join('\n')}`}>
+                  <HtmlIcon name={r.privileged ? 'user-cog' : 'user'} size={13} color={r.privileged ? '#dc2626' : '#475569'} tile />
+                  <span>
+                    {r.name}
+                    <span className="muted small">
+                      {' '}
+                      · {r.access.length} access · {r.profiles.map((p) => base.landscape.profiles.find((x) => x.id === p)?.name ?? p).join(', ')}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            ))}
+            <h4>Device profiles</h4>
+            {base.landscape.profiles.map((p) => (
+              <div key={p.id} className={`aspect-row${systemFocus === 'profile:' + p.id ? ' focused' : ''}`}>
+                <button className="aspect-name" onClick={() => focusSystem(systemFocus === 'profile:' + p.id ? null : 'profile:' + p.id)}>
+                  <HtmlIcon name={KIND_ICON[p.kind]} size={13} color={KIND_COLOR[p.kind] ?? '#475569'} tile />
+                  <span>
+                    {p.name}
+                    <span className="muted small">
+                      {' '}
+                      · {p.shared ? 'shared' : `${p.roles.length} roles`}
+                      {p.level ? ` · baseline ${p.level.replace('-', ' ')}` : ''}
+                    </span>
+                    {p.missing.length > 0 && <span className="gap-count"> {p.missing.length} missing</span>}
+                  </span>
+                </button>
+              </div>
+            ))}
           </div>
         )}
         {showAspects && aspects.length > 0 && (

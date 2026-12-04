@@ -13,16 +13,6 @@ elements:
       - { id: syslog, port: 6514, app: syslog-tls, exposure: internal }
       - { id: https, port: 443, app: https, exposure: internal, description: SOC analyst UI }
 
-  - id: soc-analyst
-    name: SOC Analyst
-    kind: person
-    zone: office
-    connections:
-      - to: siem:https
-        type: monitoring
-        encrypted: true
-        auth: ldap+mfa
-
   - id: edr-cloud
     name: EDR Cloud Console
     kind: saas

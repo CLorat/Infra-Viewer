@@ -77,13 +77,15 @@ export function ciaChecks(l: Landscape, ix: Index, filtered: Record<string, bool
 const NOT_RATED = new Set([
   'unknown-ref', 'duplicate-id', 'invalid-id', 'invalid-value', 'invalid-port', 'invalid-cidr', 'invalid-ip', 'invalid-file', 'invalid-rule',
   'ambiguous-interface', 'cycle', 'no-zone', 'unknown-kind', 'missing-icon', 'empty-system', 'cia-lowered', 'cia-missing',
-  'system-without-process', 'process-without-systems', 'redundancy-unknown',
+  'system-without-process', 'process-without-systems', 'redundancy-unknown', 'role-without-device', 'shared-device-without-role', 'vpn-crypto-unknown',
 ]);
-const AVAILABILITY = new Set(['connection-not-allowed', 'connection-denied', 'cia-spof', 'shadowed-rule']);
+const AVAILABILITY = new Set(['connection-not-allowed', 'connection-denied', 'cia-spof', 'shadowed-rule', 'vpn-not-covered']);
 const CONF_INTEGRITY = new Set([
   'unencrypted-crossing', 'encryption-unknown', 'cia-encryption-unknown', 'cia-plaintext', 'cia-zone', 'cia-no-auth', 'no-auth',
   'over-exposed', 'exposure-violation', 'any-any-rule', 'any-port-rule', 'overbroad-rule', 'overbroad-ports', 'broad-source',
   'undeclared-port', 'unused-rule', 'public-in-trusted-zone', 'policy-violation',
+  'role-overreach', 'privileged-target-reachable', 'privileged-shared-device', 'device-baseline', 'unmanaged-device',
+  'vpn-weak-crypto', 'vpn-no-mfa', 'vpn-pool-overlap', 'vpn-selector-broad', 'vpn-selector-unused',
 ]);
 
 const SCORE_LEVEL = (score: number): RiskLevel => (score >= 9 ? 'critical' : score >= 6 ? 'high' : score >= 3 ? 'medium' : 'low');
@@ -102,7 +104,10 @@ export function rate(f: Finding, l: Landscape, ix: Index, exposed: Analysis['exp
   }
   let impact: CiaLevel = 'normal';
   for (const id of els) {
-    const cia = ix.el.get(id)?.cia;
+    const el = ix.el.get(id);
+    // a device is as sensitive as the most sensitive thing its users can reach
+    const lvl = el?.profile ? l.profiles.find((p) => p.id === el.profile)?.level : undefined;
+    const cia = el?.cia ?? (lvl ? { c: lvl, i: lvl, a: 'normal' as CiaLevel } : undefined);
     if (cia) for (const d of dims) if (ciaRank(cia[d]) > ciaRank(impact)) impact = cia[d];
   }
   let likelihood = f.severity === 'error' ? 3 : f.severity === 'warning' ? 2 : 1;

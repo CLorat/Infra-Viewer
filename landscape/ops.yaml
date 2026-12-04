@@ -1,47 +1,8 @@
 # yaml-language-server: $schema=../schema/landscape.schema.json
-# Management VLAN 190: virtualization, firewalls, jump host, monitoring – and the people using them.
+# Management VLAN 190: virtualization, firewalls, jump host, monitoring.
+# Who may use them is defined by roles in access.yaml.
 
 elements:
-  - id: support-agent
-    name: Support Agent
-    kind: person
-    zone: office
-    connections:
-      - to: admin-ui:https
-        type: sync
-        encrypted: true
-        auth: ldap
-      - to: fs-01:public
-        type: data
-        access: read-write
-        encrypted: true
-        auth: kerberos
-
-  - id: accountant
-    name: Accounting
-    kind: person
-    zone: office
-    connections:
-      - to: fs-01:finance
-        type: data
-        access: read
-        encrypted: true
-        auth: kerberos
-
-  - id: admin
-    name: Admin / SRE on call
-    kind: person
-    zone: office
-    connections:
-      - to: bastion:ssh
-        type: management
-        encrypted: true
-        auth: ssh-cert
-      - to: grafana:http
-        type: monitoring
-        encrypted: false
-        auth: ldap
-
   - id: bastion
     name: Jump Host
     kind: host

@@ -20,6 +20,14 @@ import type {
   Process,
   Risk,
   RiskSpec,
+  CiaLevel,
+  DeviceProfile,
+  DeviceProfileSpec,
+  InlineConnectionSpec,
+  Role,
+  RoleSpec,
+  Vpn,
+  VpnSpec,
   Zone,
   ZoneSpec,
 } from './types.ts';
@@ -37,8 +45,9 @@ const KINDS = [
   'person', 'external', 'system', 'service', 'webapp', 'database', 'queue', 'cache', 'storage',
   'loadbalancer', 'gateway', 'firewall', 'host', 'vm', 'cluster', 'namespace', 'container', 'function', 'saas',
   'fileshare', 'directory', 'security', 'monitoring', 'backup', 'mail', 'proxy', 'router', 'switch', 'vpn',
-  'printer', 'scanner', 'device',
+  'printer', 'scanner', 'device', 'laptop', 'desktop', 'smartphone', 'tablet',
 ];
+const DEVICE_KINDS = ['laptop', 'desktop', 'smartphone', 'tablet', 'scanner', 'device'];
 /** Default colours for systems without an explicit colour. */
 const SYSTEM_PALETTE = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626', '#4f46e5', '#65a30d', '#c2410c'];
 const CONN_TYPES = ['sync', 'async', 'data', 'replication', 'management', 'monitoring', 'auth', 'dns', 'backup'];
@@ -69,6 +78,10 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   const systems: System[] = [];
   const processes: Process[] = [];
   const riskSpecs: Array<{ spec: RiskSpec; file: string }> = [];
+  const roleSpecs: Array<{ spec: RoleSpec; file: string }> = [];
+  const profileSpecs: Array<{ spec: DeviceProfileSpec; file: string }> = [];
+  const vpnSpecs: Array<{ spec: VpnSpec; file: string }> = [];
+  const baselines: Partial<Record<CiaLevel, string[]>> = {};
   const ciaOk = (v: unknown, ctx: string, file: string): boolean => {
     if (v === undefined || validCiaSpec(v)) return true;
     err('invalid-value', `${ctx}: cia must look like { c: normal|high|very-high, i: …, a: … }`, [], file);
@@ -257,10 +270,128 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       });
     }
     for (const r of data.risks ?? []) riskSpecs.push({ spec: r, file });
+    for (const r of data.roles ?? []) roleSpecs.push({ spec: r, file });
+    for (const p of data.profiles ?? []) profileSpecs.push({ spec: p, file });
+    for (const v of data.vpns ?? []) vpnSpecs.push({ spec: v, file });
+    for (const [k, v] of Object.entries(data.baselines ?? {})) {
+      if (!['normal', 'high', 'very-high'].includes(k)) err('invalid-value', `baselines: unknown level "${k}" (normal, high, very-high)`, [], file);
+      else baselines[k as CiaLevel] = asList(v);
+    }
+  }
+
+  // Device profiles → client elements; point-to-site VPNs → pool zones + one element per profile and pool
+  const profiles: DeviceProfile[] = [];
+  for (const { spec: p, file } of profileSpecs) {
+    const before = elements.length;
+    if (p?.kind && !DEVICE_KINDS.includes(p.kind)) err('invalid-value', `profile ${p.id}: kind must be ${DEVICE_KINDS.join(', ')}`, [], file);
+    const name = p?.name ?? p?.id;
+    addElement(
+      {
+        id: p?.id,
+        name: p?.count && !/×/.test(String(name)) ? `${name} (×${p.count})` : name,
+        kind: p?.kind ?? 'laptop',
+        zone: p?.zone,
+        ip: p?.ip,
+        owner: p?.owner,
+        description: p?.description,
+        links: p?.links,
+        meta: { ...(p?.meta ?? {}), ...(p?.count ? { count: p.count } : {}), ...(p?.managedBy ? { managedBy: p.managedBy } : {}) },
+      } as ElementSpec,
+      file,
+    );
+    if (elements.length === before) continue; // invalid / duplicate id
+    elements[before].profile = p.id;
+    profiles.push({
+      id: p.id,
+      name: p.name ?? p.id,
+      kind: p.kind ?? 'laptop',
+      description: p.description,
+      shared: !!p.shared,
+      roles: asList(p.roles),
+      count: p.count,
+      managedBy: p.managedBy,
+      controls: asList(p.controls),
+      elements: [p.id],
+      required: [],
+      missing: [],
+      software: [],
+      source: { file },
+    });
+  }
+  const vpns: Vpn[] = [];
+  for (const { spec: v, file } of vpnSpecs) {
+    if (typeof v?.id !== 'string' || !ID_RE.test(v.id) || vpns.some((x) => x.id === v.id)) {
+      err('invalid-id', `vpn with invalid or duplicate id ${JSON.stringify(v?.id)}`, [], file);
+      continue;
+    }
+    if (v.type !== 'site-to-site' && v.type !== 'point-to-site') {
+      err('invalid-value', `vpn ${v.id}: type must be site-to-site or point-to-site`, [], file);
+      continue;
+    }
+    const vpn: Vpn = {
+      id: v.id,
+      name: v.name ?? v.id,
+      type: v.type,
+      ike: v.ike,
+      proposal: v.proposal,
+      gateway: v.gateway,
+      auth: asList(v.auth),
+      pools: [],
+      sites: v.sites ?? [],
+      description: v.description,
+      meta: v.meta ?? {},
+      source: { file },
+    };
+    if (v.type === 'point-to-site') {
+      const pools = (v.pools ?? []).filter((pl) => {
+        if (profiles.some((x) => x.id === pl?.profile)) return true;
+        err('unknown-ref', `vpn ${v.id}: unknown device profile "${pl?.profile}"`, [], file);
+        return false;
+      });
+      addZone(
+        {
+          id: v.id,
+          name: vpn.name,
+          icon: 'lock',
+          trust: v.trust ?? 'low',
+          zones: pools.map((pl) => ({ id: pl.zone ?? `${v.id}-${pl.profile}`, name: `${profiles.find((x) => x.id === pl.profile)!.name} pool`, trust: v.trust ?? 'low', cidrs: [pl.cidr] })),
+        },
+        file,
+      );
+      for (const pl of pools) {
+        const prof = profiles.find((x) => x.id === pl.profile)!;
+        const base = elements.find((e) => e.id === prof.id)!;
+        const id = `${prof.id}--${v.id}`;
+        const before = elements.length;
+        addElement({ id, name: `${base.name} via ${vpn.name}`, kind: base.kind, zone: pl.zone ?? `${v.id}-${pl.profile}`, meta: { ...base.meta } } as ElementSpec, file);
+        if (elements.length === before) continue;
+        elements[before].profile = prof.id;
+        elements[before].vpn = v.id;
+        prof.elements.push(id);
+        vpn.pools.push({ profile: prof.id, cidr: pl.cidr, zone: pl.zone ?? `${v.id}-${pl.profile}`, element: id });
+      }
+    } else if ((v.sites ?? []).length !== 2) {
+      err('invalid-value', `vpn ${v.id}: a site-to-site VPN needs exactly two sites`, [], file);
+    }
+    vpns.push(vpn);
   }
 
   const zoneById = new Map(zones.map((z) => [z.id, z]));
   const elById = new Map(elements.map((e) => [e.id, e]));
+  for (const v of vpns) {
+    if (v.gateway && !elById.has(v.gateway)) err('unknown-ref', `vpn ${v.id}: unknown gateway "${v.gateway}"`, [], v.source.file);
+    for (const site of v.sites) {
+      if (!elById.has(site.gateway)) err('unknown-ref', `vpn ${v.id}: unknown gateway "${site.gateway}"`, [], v.source.file);
+      for (const z of asList(site.zones)) if (!zoneById.has(z)) err('unknown-ref', `vpn ${v.id}: unknown zone "${z}"`, [], v.source.file);
+      for (const n of asList(site.networks)) {
+        try {
+          parseCidr(n);
+        } catch (x) {
+          err('invalid-cidr', `vpn ${v.id}: ${(x as Error).message}`, [], v.source.file);
+        }
+      }
+    }
+  }
 
   for (const z of zones) {
     if (z.parent && !zoneById.has(z.parent)) err('unknown-ref', `zone ${z.id}: unknown parent zone "${z.parent}"`, [z.id], z.source.file);
@@ -467,6 +598,50 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     }
   }
 
+  // Roles → connections from every device (and VPN pool) the role works from
+  const roles: Role[] = [];
+  for (const { spec: r, file } of roleSpecs) {
+    if (typeof r?.id !== 'string' || !ID_RE.test(r.id) || roles.some((x) => x.id === r.id)) {
+      err('invalid-id', `role with invalid or duplicate id ${JSON.stringify(r?.id)}`, [], file);
+      continue;
+    }
+    const own = asList(r.profiles).filter((pid) => profiles.some((p) => p.id === pid) || (err('unknown-ref', `role ${r.id}: unknown device profile "${pid}"`, [], file), false));
+    const viaShared = profiles.filter((p) => p.roles.includes(r.id)).map((p) => p.id);
+    const access = (r.access ?? []).map((x) => (typeof x === 'string' ? ({ to: x } as InlineConnectionSpec) : x));
+    roles.push({
+      id: r.id,
+      name: r.name ?? r.id,
+      description: r.description,
+      group: r.group,
+      privileged: !!r.privileged,
+      profiles: [...new Set([...own, ...viaShared])],
+      access: access.map((x) => String(x.to)),
+      software: asList(r.software),
+      connections: [],
+      meta: r.meta ?? {},
+      source: { file },
+    });
+    const role = roles[roles.length - 1];
+    if (!role.profiles.length) warn('role-without-device', `role ${r.id} works from no device profile – its access is not checked`, [], file);
+    for (const pid of role.profiles) {
+      const prof = profiles.find((p) => p.id === pid)!;
+      if (!prof.roles.includes(role.id)) prof.roles.push(role.id);
+      for (const elId of prof.elements) {
+        for (const x of access) {
+          const id = `role:${role.id}:${elId}->${x.to}`;
+          role.connections.push(id);
+          connSpecs.push({ spec: { type: 'sync', ...x, id, from: elId, description: x.description ?? `${role.name}`, meta: { ...(x.meta ?? {}), role: role.id } } as ConnectionSpec, file });
+        }
+      }
+    }
+  }
+  for (const p of profiles) {
+    for (const rid of p.roles) if (!roles.some((r) => r.id === rid)) err('unknown-ref', `profile ${p.id}: unknown role "${rid}"`, [p.id], p.source.file);
+    p.roles = p.roles.filter((rid) => roles.some((r) => r.id === rid));
+    if (p.shared && !p.roles.length) warn('shared-device-without-role', `shared device profile ${p.id} has no roles – set "roles" on the profile`, [p.id], p.source.file);
+    p.software = [...new Set(roles.filter((r) => p.roles.includes(r.id)).flatMap((r) => r.software))];
+  }
+
   // Connections
   let autoId = 0;
   for (const { spec: c, file } of connSpecs) {
@@ -649,7 +824,7 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     });
   }
 
-  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks };
+  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks, roles, profiles, vpns, baselines };
   computeCia(landscape, findings);
   return { landscape, findings };
 }

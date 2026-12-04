@@ -11,7 +11,8 @@
     "check": "tsx src/cli/check.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "rules": "tsx src/cli/rules.ts"
+    "rules": "tsx src/cli/rules.ts",
+    "devices": "tsx src/cli/devices.ts"
   },
   "license": "MIT",
   "dependencies": {

@@ -62,6 +62,49 @@
       "items": {
         "$ref": "#/definitions/risk"
       }
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/role"
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/profile"
+      }
+    },
+    "vpns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/vpn"
+      }
+    },
+    "baselines": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "high": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "very-high": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Device controls per protection level (cumulative)"
     }
   },
   "definitions": {
@@ -173,7 +216,11 @@
         "vpn",
         "printer",
         "scanner",
-        "device"
+        "device",
+        "laptop",
+        "desktop",
+        "smartphone",
+        "tablet"
       ]
     },
     "connectionType": {
@@ -925,6 +972,236 @@
         },
         "meta": {
           "$ref": "#/definitions/meta"
+        }
+      }
+    },
+    "role": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string",
+          "description": "AD / Entra group granting the role"
+        },
+        "privileged": {
+          "type": "boolean"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "access": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/inlineConnection"
+              }
+            ]
+          }
+        },
+        "software": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "laptop",
+            "desktop",
+            "smartphone",
+            "tablet",
+            "scanner",
+            "device"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "ip": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "managedBy": {
+          "type": "string"
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "owner": {
+          "type": "string"
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        }
+      }
+    },
+    "vpn": {
+      "type": "object",
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "site-to-site",
+            "point-to-site"
+          ]
+        },
+        "ike": {
+          "type": "string"
+        },
+        "proposal": {
+          "type": "string"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "auth": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trust": {
+          "$ref": "#/definitions/trust"
+        },
+        "description": {
+          "type": "string"
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        },
+        "pools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "profile",
+              "cidr"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "profile": {
+                "type": "string"
+              },
+              "cidr": {
+                "type": "string"
+              },
+              "zone": {
+                "$ref": "#/definitions/id"
+              }
+            }
+          }
+        },
+        "sites": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "required": [
+              "gateway",
+              "zones",
+              "networks"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "gateway": {
+                "type": "string"
+              },
+              "zones": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "networks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     }

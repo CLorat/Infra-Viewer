@@ -9,6 +9,7 @@ A **git-backed model of your infrastructure and application landscape**, with an
 * **Cross-cutting concerns.** SOC/SIEM log forwarding, EDR, AD membership, monitoring and backup are declared once as *aspects*. They generate the connections (checked against the firewall like any other) and report **coverage gaps**.
 * **Systems.** Business systems (Webshop, ERP, TMS, WMS …) group components *across* the network. An element can belong to several systems, e.g. a label printer used by both TMS and WMS.
 * **Processes, protection needs and risks.** Business processes carry CIA needs (confidentiality, integrity, availability). These are passed down to systems, components and servers and drive the checks. Every finding is rated and stays a problem until a risk covering it is **accepted** by its owner with a reason and an expiry date.
+* **Roles, devices and VPNs.** Roles say what people may use; device profiles (office laptops, admin workstations, shared warehouse PCs) say from where. The tool derives each device's security baseline from the protection needs it can reach, shows what the firewall really lets each role reach, and checks VPN pools and site-to-site selectors.
 * **Three views of one model.** *Network* (where things run), *Systems* (what belongs together) and *Servers* (server-to-server traffic and **the firewall rules you actually need**).
 * **A zoomable, pannable viewer.** Collapse and expand any container (C4-style zoom levels). An attack-surface mode, check results and a details panel for every element and connection.
 
@@ -25,6 +26,7 @@ npm install
 npm run dev        # viewer on http://localhost:5173, live-reloads on every YAML change
 npm run check      # validate model + firewall/exposure checks (exit 1 on errors)
 npm run rules      # required server-to-server firewall flows (--missing, --csv)
+npm run devices    # target configuration per device profile (e.g. the Intune to-do list)
 npm test
 npm run build      # static site in dist/ (host it on any web server, e.g. internal nginx)
 ```
@@ -200,6 +202,63 @@ risks:
 * In the viewer, **Risks** opens the register. Clicking a risk highlights what it affects.
 
 ![risk register, protection needs of a shared scanner and accepted findings](docs/risks.png)
+
+### Roles, device profiles and VPNs
+
+```yaml
+baselines:                       # cumulative: "high" includes "normal"
+  normal: [edr, disk-encryption, patching]
+  high: [mfa, no-local-admin]
+  very-high: [usb-block, app-allowlist]
+
+profiles:
+  - id: office-laptop
+    kind: laptop                 # laptop | desktop | smartphone | tablet | scanner | device
+    zone: office
+    count: 120
+    managedBy: intune
+    controls: [edr, disk-encryption, patching, mfa]   # enforced today
+  - id: warehouse-pc
+    kind: desktop
+    zone: wh-clients
+    shared: true                 # shared devices carry the role themselves
+    roles: [warehouse-worker]
+
+roles:
+  - id: finance-clerk
+    group: GG-Finance            # membership lives in AD / Entra
+    profiles: [office-laptop]
+    software: [erp-client]
+    access:
+      - { to: erp:api, encrypted: true, auth: saml }
+  - id: it-admin
+    privileged: true             # only from devices used by privileged roles alone
+    profiles: [admin-workstation]
+    access: [bastion:ssh]
+
+vpns:
+  - id: remote-access
+    type: point-to-site
+    gateway: fw-perimeter
+    ike: ikev2
+    proposal: aes256gcm-prfsha384-ecp384
+    auth: [certificate, entra-mfa]
+    pools: [{ profile: office-laptop, cidr: 10.99.20.0/24, zone: vpn-office }]
+  - id: s2s-hamburg
+    type: site-to-site
+    sites:
+      - { gateway: fw-perimeter, zones: [dc], networks: [10.0.120.0/24] }
+      - { gateway: fw-site-hh,   zones: [wh], networks: [10.40.0.0/16] }
+```
+
+* Every profile becomes a client element in its zone, plus one element per VPN pool (in a zone of its own). Every role access becomes a connection from those, so the firewall checks cover people too.
+* **Baseline:** a device needs the controls for the strictest confidentiality/integrity its roles can reach. Privileged roles always need *very high*. Missing controls are reported as `device-baseline`. `npm run devices` lists required vs. enforced controls per profile, which you can use as the target for Intune configuration and compliance profiles.
+* **Over-reach:** the firewall sees networks, not roles. `role-overreach` lists what a role can reach only because it shares a VLAN or VPN pool with other roles (or because a rule opens more than any role needs). The fix is a VLAN or VPN pool per role group.
+* **Privileged access:** `privileged-shared-device` (an admin role shares a device profile with normal roles) and `privileged-target-reachable` (an admin target is reachable from normal devices).
+* **VPN:** `vpn-not-covered` (traffic between the sites is outside the traffic selectors), `vpn-selector-unused` / `vpn-selector-broad`, `vpn-pool-overlap`, `vpn-no-mfa` (pool reaches high-need systems without MFA), `vpn-weak-crypto`.
+* In the viewer, **Access** lists roles and profiles (click to highlight). A device shows its roles, the baseline it needs (✓ enforced / ✗ missing) and its networks.
+
+![device profile with roles, required baseline and over-reach findings](docs/access.png)
 
 ### Views
 

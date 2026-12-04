@@ -159,3 +159,4 @@ main { position: relative; flex: 1; overflow: hidden; }
 .warn-text { color: #b45309; }
 .system-block { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 6px; }
 .left-panels .panel h4 { margin-top: 12px; }
+.ok-pill { border-color: #bbf7d0; background: #f0fdf4; color: #15803d; }

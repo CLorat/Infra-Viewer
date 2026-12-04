@@ -377,6 +377,72 @@ describe('risk register', () => {
   });
 });
 
+describe('roles, device profiles and VPNs', () => {
+  // office laptops are used by two roles; the firewall only sees the office network
+  const access: Partial<LandscapeFile> = {
+    zones: [{ id: 'office', trust: 'medium', cidrs: ['10.20.0.0/16'] }],
+    systems: [{ id: 'fin' }],
+    processes: [{ id: 'acc', cia: { c: 'high', i: 'very-high', a: 'normal' }, systems: ['fin'] }],
+    elements: [{ id: 'erp', zone: 'app', systems: ['fin'], interfaces: [{ id: 'https', port: 8443 }] }],
+    baselines: { normal: ['edr'], high: ['mfa'], 'very-high': ['usb-block'] },
+    profiles: [{ id: 'laptop', zone: 'office', managedBy: 'intune', controls: ['edr'] }],
+    roles: [
+      { id: 'finance', profiles: ['laptop'], access: [{ to: 'erp:https', encrypted: true, auth: 'saml' }] },
+      { id: 'support', profiles: ['laptop'], access: [{ to: 'api:http', encrypted: true, auth: 'ldap' }] },
+    ],
+  };
+  const fw: FirewallRuleSpec[] = [...rules, { id: 'o1', from: 'office', to: 'erp', ports: 8443 }, { id: 'o2', from: 'office', to: 'api', ports: 8080 }];
+  const runA = (extra: Partial<LandscapeFile> = {}, f = fw) => run({ ...access, ...extra }, f);
+
+  it('turns role access into connections from the device, checked by the firewall', () => {
+    const a = runA({}, rules);
+    expect(a.findings.filter((f) => f.code === 'connection-not-allowed').map((f) => f.refs[0])).toEqual(
+      expect.arrayContaining(['role:finance:laptop->erp:https', 'role:support:laptop->api:http']),
+    );
+    expect(codes(runA())).not.toContain('connection-not-allowed');
+  });
+  it('derives the device baseline from what its roles can reach', () => {
+    const a = runA();
+    const p = a.landscape.profiles[0];
+    expect(p).toMatchObject({ level: 'very-high', required: ['edr', 'mfa', 'usb-block'], missing: ['mfa', 'usb-block'] });
+    expect(codes(a)).toContain('device-baseline');
+  });
+  it('reports roles that reach more because they share a network', () => {
+    const f = runA().findings.filter((x) => x.code === 'role-overreach');
+    expect(f.map((x) => x.message)).toEqual([expect.stringContaining('erp:https (for finance)'), expect.stringContaining('api:http (for support)')]);
+  });
+  it('gives shared devices the role of the device', () => {
+    const a = runA({ profiles: [{ id: 'kiosk', kind: 'desktop', zone: 'office', shared: true, roles: ['finance'] }], roles: [{ id: 'finance', access: ['erp:https'] }] });
+    expect(a.landscape.roles[0].profiles).toEqual(['kiosk']);
+    expect(a.landscape.connections.some((c) => c.from === 'kiosk' && c.to === 'erp')).toBe(true);
+  });
+  it('requires dedicated devices for privileged roles', () => {
+    const a = runA({
+      roles: [
+        { id: 'admin', privileged: true, profiles: ['laptop'], access: ['api:admin'] },
+        { id: 'support', profiles: ['laptop'], access: ['api:http'] },
+      ],
+    });
+    expect(codes(a)).toContain('privileged-shared-device');
+    expect(a.landscape.profiles[0].level).toBe('very-high');
+  });
+  it('adds a VPN pool per profile with its own zone and element', () => {
+    const a = runA({ vpns: [{ id: 'ra', type: 'point-to-site', gateway: 'lb', ike: 'ikev2', proposal: 'aes256gcm', auth: ['certificate'], pools: [{ profile: 'laptop', cidr: '10.99.0.0/24' }] }] });
+    expect(a.landscape.zones.find((z) => z.id === 'ra-laptop')?.cidrs).toEqual(['10.99.0.0/24']);
+    expect(a.landscape.profiles[0].elements).toEqual(['laptop', 'laptop--ra']);
+    // the pool needs its own rules, and MFA because the laptops reach very-high systems
+    expect(codes(a)).toEqual(expect.arrayContaining(['connection-not-allowed', 'vpn-no-mfa']));
+  });
+  it('checks site-to-site traffic selectors and crypto', () => {
+    const s2s = (networks: string[], proposal = 'aes256gcm-sha384') =>
+      runA({ vpns: [{ id: 's2s', type: 'site-to-site', ike: 'ikev2', proposal, sites: [{ gateway: 'lb', zones: ['office'], networks: ['10.20.0.0/16'] }, { gateway: 'api', zones: ['app', 'data'], networks }] }] });
+    expect(codes(s2s(['10.0.3.0/24']))).toContain('vpn-not-covered'); // erp / api live in 10.0.2.0/24
+    expect(codes(s2s(['10.0.2.0/24', '10.0.3.0/24']))).toContain('vpn-selector-unused');
+    expect(codes(s2s(['10.0.2.0/24']))).not.toContain('vpn-not-covered');
+    expect(codes(s2s(['10.0.2.0/24'], '3des-md5-dh2'))).toContain('vpn-weak-crypto');
+  });
+});
+
 describe('example landscape', () => {
   it('matches the JSON schema', () => {
     const schema = JSON.parse(readFileSync('schema/landscape.schema.json', 'utf8'));

@@ -30,20 +30,21 @@ firewall:
   - { id: c-210, device: fw-core, from: [admin-ui, grafana], to: dc-01, ports: 636 }
 
   # --- fw-core: Office / Management / Backup -------------------------------
-  - { id: c-300, device: fw-core, from: office, to: admin-ui, ports: 8081 }
-  - { id: c-301, device: fw-core, from: office, to: bastion, ports: 22 }
-  - { id: c-302, device: fw-core, from: office, to: grafana, ports: 3000 }
+  - { id: c-300, device: fw-core, from: [office, vpn-office], to: admin-ui, ports: 8081 }
+  - { id: c-301, device: fw-core, from: [paw, vpn-admin], to: bastion, ports: 22, comment: admins only from privileged access workstations }
+  - { id: c-302, device: fw-core, from: [paw, vpn-admin], to: grafana, ports: 3000 }
+  - { id: c-303, device: fw-core, from: [office, vpn-office], to: erp, ports: 443, comment: ERP client }
   - { id: c-310, device: fw-core, from: bastion, to: k8s-prod, ports: 6443 }
   - { id: c-320, device: fw-core, from: monitoring, to: app, ports: "8080-8443" }
   - { id: c-330, device: fw-core, from: veeam, to: vcenter, ports: 443 }
 
   # --- File shares ---------------------------------------------------------
   - { id: c-140, device: fw-core, from: erp, to: fs-01, ports: 445 }
-  - { id: c-141, device: fw-core, from: office, to: fs-01, ports: 445 }
+  - { id: c-141, device: fw-core, from: [office, vpn-office], to: fs-01, ports: 445 }
 
   # --- Cross-cutting: SOC, EDR, AD, monitoring -----------------------------
   - { id: c-600, device: fw-core, from: dc, to: siem, ports: 6514, comment: log forwarding }
-  - { id: c-601, device: fw-core, from: office, to: siem, ports: 443, comment: SOC analysts }
+  - { id: c-601, device: fw-core, from: [office, vpn-office], to: siem, ports: 443, comment: SOC analysts }
   - { id: p-300, device: fw-perimeter, from: dc, to: edr-cloud, ports: 443, comment: EDR agents → vendor cloud }
   - { id: c-610, device: fw-core, from: [erp, veeam, tms-app, wms-legacy], to: dc-01, ports: 88, comment: Kerberos for domain members }
   - { id: c-620, device: fw-core, from: prometheus, to: dc, ports: 9100, comment: node exporter scraping }
@@ -52,3 +53,5 @@ firewall:
   - { id: h-100, device: fw-site-hh, from: wh-devices, to: wms-legacy, ports: 23, comment: "legacy terminal emulation – remove after WMS migration" }
   - { id: h-101, device: fw-site-hh, from: wh-devices, to: [wms-api, crossdock-planner], ports: [9443, 9444] }
   - { id: h-110, device: fw-site-hh, from: [tms-app, wms-api], to: label-printers, ports: 9100 }
+  - { id: h-120, device: fw-site-hh, from: wh-clients, to: [wms-api, crossdock-planner], ports: [9443, 9444], comment: shared warehouse PCs }
+  - { id: h-121, device: fw-site-hh, from: wh-clients, to: tms-app, ports: 443 }

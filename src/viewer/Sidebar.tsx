@@ -213,6 +213,7 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
               <span className="muted small">part of</span> <SystemChips ids={el.systems} />
             </div>
           )}
+          {el.profile && <DeviceProfileInfo id={el.profile} base={base} Link={Link} />}
           {el.cia && (
             <>
               <h3>Protection needs</h3>
@@ -530,6 +531,69 @@ function MetaTable({ meta }: { meta: Meta }) {
           ))}
         </tbody>
       </table>
+    </>
+  );
+}
+
+/** Device profile: who uses it, what it may reach, the baseline it needs and what is enforced today. */
+function DeviceProfileInfo({ id, base, Link }: { id: string; base: Analysis; Link: (p: { id: string }) => React.ReactElement }) {
+  const l = base.landscape;
+  const p = l.profiles.find((x) => x.id === id);
+  if (!p) return null;
+  const roles = l.roles.filter((r) => p.roles.includes(r.id));
+  return (
+    <>
+      <h3>Device profile {p.shared ? '· shared device' : '· personal devices'}</h3>
+      <p className="small muted">
+        {p.count ? `${p.count} devices · ` : ''}managed by {p.managedBy ?? <span className="danger-text">nobody</span>}
+        {p.shared ? ' · the role belongs to the device, not to the user' : ' · roles come from the users (AD / Entra groups)'}
+      </p>
+      <table className="tbl small">
+        <tbody>
+          {roles.map((r) => (
+            <tr key={r.id}>
+              <td>
+                <b>{r.name}</b>
+                {r.privileged && <span className="pill danger"> privileged</span>}
+                {r.group && <div className="muted">{r.group}</div>}
+              </td>
+              <td>
+                {r.access.map((t) => (
+                  <div key={t}>
+                    <Link id={t.split(':')[0]} />
+                    <span className="muted">{t.includes(':') ? ':' + t.split(':')[1] : ''}</span>
+                  </div>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {p.level && (
+        <>
+          <h3>Required baseline: {p.level.replace('-', ' ')}</h3>
+          {p.levelWhy && <p className="small muted">because {p.levelWhy}</p>}
+          <div className="pills">
+            {p.required.map((c) => (
+              <span key={c} className={`pill ${p.controls.includes(c) ? 'ok-pill' : 'danger'}`} title={p.controls.includes(c) ? 'enforced' : 'required but not enforced yet'}>
+                {p.controls.includes(c) ? '✓' : '✗'} {c}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      {p.software.length > 0 && <p className="small">software: {p.software.join(', ')}</p>}
+      {p.elements.length > 1 && (
+        <p className="small">
+          networks:{' '}
+          {p.elements.map((e, i) => (
+            <span key={e}>
+              {i > 0 && ', '}
+              <Link id={e} />
+            </span>
+          ))}
+        </p>
+      )}
     </>
   );
 }

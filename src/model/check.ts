@@ -1,5 +1,6 @@
 import { cidrContains, formatPorts, isCidrLike, portCount, portsCover, portsOverlap } from './net.ts';
 import { resolve, type SourceFile } from './resolve.ts';
+import { accessChecks } from './access.ts';
 import { applyRisks, ciaChecks, isoDate, rate } from './risk.ts';
 import type {
   Analysis,
@@ -381,6 +382,7 @@ export function analyze(landscape: Landscape, initial: Finding[] = [], opts: Ana
   // ---------------------------------------------------------------------
   // 5. Protection needs (CIA), risk rating and the risk register
   // ---------------------------------------------------------------------
+  accessChecks(landscape, ix, filtered, add);
   ciaChecks(landscape, ix, connectionFiltered, add);
   const keyOf = (f: Finding) => `${f.code}:${f.refs.join(',')}`;
   for (const f of findings) {
