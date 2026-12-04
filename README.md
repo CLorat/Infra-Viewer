@@ -8,6 +8,7 @@ A **git-backed model of your infrastructure and application landscape**, with an
 * **Are the firewall rules right?** Rules live next to the model. `npm run check` verifies that every needed flow is allowed and that **nothing is opened more than necessary**. It runs in CI on every PR.
 * **Cross-cutting concerns.** SOC/SIEM log forwarding, EDR, AD membership, monitoring and backup are declared once as *aspects*. They generate the connections (checked against the firewall like any other) and report **coverage gaps**.
 * **Systems.** Business systems (Webshop, ERP, TMS, WMS …) group components *across* the network. An element can belong to several systems, e.g. a label printer used by both TMS and WMS.
+* **Processes, protection needs and risks.** Business processes carry CIA needs (confidentiality, integrity, availability). These are passed down to systems, components and servers and drive the checks. Every finding is rated and stays a problem until a risk covering it is **accepted** by its owner with a reason and an expiry date.
 * **Three views of one model.** *Network* (where things run), *Systems* (what belongs together) and *Servers* (server-to-server traffic and **the firewall rules you actually need**).
 * **A zoomable, pannable viewer.** Collapse and expand any container (C4-style zoom levels). An attack-surface mode, check results and a details panel for every element and connection.
 
@@ -29,7 +30,7 @@ npm run build      # static site in dist/ (host it on any web server, e.g. inter
 ```
 
 Use another model directory with `LANDSCAPE_DIR=../my-infra/landscape npm run dev` or `npm run check -- ../my-infra/landscape`.
-Other flags: `--strict` (fail on warnings), `--quiet` (hide info), `--json` (machine readable).
+Other flags: `--strict` (fail on warnings), `--quiet` (hide info), `--json` (machine readable), `--accepted` (also list accepted findings), `--now 2027-04-01` (evaluate risk expiry as of another day).
 
 ## The model
 
@@ -145,6 +146,61 @@ elements:
 
 System ids have their own namespace, so a system `erp` and an element `erp` can coexist. Unknown systems are errors, and empty systems are warnings. Aspect selectors also accept `systems: [...]`, e.g. "every WMS component must have EDR".
 
+### Processes and protection needs (CIA)
+
+Protection needs are set where the business decides them, on **processes**, and passed down with the maximum principle (as in BSI IT-Grundschutz):
+
+```yaml
+processes:
+  - id: outbound-shipping
+    name: Outbound shipping
+    owner: Head of Logistics
+    hours: 24x7
+    cia: { c: normal, i: high, a: very-high }   # normal | high | very-high
+    rto: 2h
+    rpo: 15m
+    systems: [wms-new, wms-legacy, tms]
+```
+
+1. **Process → system:** the maximum of all processes the system supports. Its RTO/RPO is the strictest of them.
+2. **System → component:** the maximum of its systems. A label printer used by TMS *and* WMS gets the higher value.
+3. **Component → server:** a VM or host gets the maximum of everything running on it.
+4. **Overrides:** `cia:` on a system or element can always raise a value. Lowering it requires `ciaReason:` ("12 spare printers on site"); otherwise a `cia-lowered` warning is reported and the inherited value is kept.
+
+The viewer explains every value ("availability very high, from Outbound shipping → WMS (legacy)"). The **C / I / A** toolbar buttons colour the diagram by protection need, and clicking a process highlights everything it depends on. Declare `redundancy: none | active-passive | active-active | cluster` on components so single points of failure can be checked.
+
+### Risks
+
+Each finding gets a **rating**: likelihood (severity, +1 if reachable from the internet) × impact (the protection needs of what it affects). The same plaintext connection is *low* for a normal system and *high* for one with integrity very high.
+
+A finding stays a **problem** until a risk in `risks:` covers it and is accepted:
+
+```yaml
+risks:
+  - id: R-2026-014
+    title: Handheld scanners use telnet to WMS (legacy)
+    covers: { code: [unencrypted-crossing, cia-no-auth], from: hand-scanners, to: wms-legacy }
+    owner: Head of Logistics
+    status: accepted          # open | mitigating | accepted | closed
+    until: 2027-03-31         # required – afterwards it is a problem again
+    reason: Scanner VLAN is isolated; WMS (legacy) is switched off after the migration
+    change: CHG-1234          # e.g. the GLPI change that removes it
+
+  - id: R-2026-020            # a risk the tool cannot detect itself
+    title: Only one developer knows the crossdock planner
+    systems: [crossdock]
+    status: open
+```
+
+* `covers` matches findings by `code`, `refs` (ids that must appear in the finding), `from` / `to` and `message`.
+* Accepted findings don't count and don't fail CI. They are shown dimmed, with the risk and its expiry date.
+* 30 days before expiry you get `risk-expiring`. After expiry, `risk-expired` is an error and the covered findings are problems again.
+* An acceptance without `owner`, `reason` or `until` is invalid. A risk whose finding has gone is reported as `risk-stale`. Open risks without `covers` are listed as problems (`risk-open`).
+* Accepting a risk is a pull request. Put `landscape/risks.yaml` under CODEOWNERS so the owner has to approve.
+* In the viewer, **Risks** opens the register. Clicking a risk highlights what it affects.
+
+![risk register, protection needs of a shared scanner and accepted findings](docs/risks.png)
+
 ### Views
 
 | View | Shows | Use it for |
@@ -221,6 +277,13 @@ An element can opt in with `aspects: [edr]` or out with `aspects: ["!soc-logging
 | `unencrypted-crossing`, `encryption-unknown` | warning | Plaintext over a boundary, or encryption undeclared towards untrusted/partner zones |
 | `public-in-trusted-zone` | warning | A public interface sits in a high/restricted zone |
 | `aspect-gap` | warning | An element that should be covered by a cross-cutting aspect (SIEM, EDR, backup …) isn't |
+| `cia-encryption-unknown`, `cia-plaintext` | warning | Encryption is not declared on a boundary crossing, or plaintext is used inside a zone, although confidentiality/integrity needs are high |
+| `cia-zone` | warning | Something with confidentiality high or above runs in a low/partner/untrusted zone |
+| `cia-spof` | warning | Availability very high but `redundancy: none` |
+| `cia-no-auth`, `redundancy-unknown`, `system-without-process` | info | Missing authentication towards integrity-high targets, undeclared redundancy, systems without a process |
+| `cia-lowered` | warning | A protection need is lowered without `ciaReason` |
+| `risk-expired`, `risk-incomplete` | error | An acceptance has expired, or is missing owner/reason/expiry |
+| `risk-expiring`, `risk-stale`, `risk-reopened`, `risk-open` | warning | Expires within 30 days · covers nothing any more · closed but the finding is back · open risk not accepted |
 | `broad-source`, `public-not-reachable`, `no-auth` | info | Hints for tightening the model |
 | `unknown-ref`, `duplicate-id`, `ambiguous-interface`, … | error | Model integrity |
 

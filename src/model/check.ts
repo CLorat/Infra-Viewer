@@ -1,5 +1,6 @@
 import { cidrContains, formatPorts, isCidrLike, portCount, portsCover, portsOverlap } from './net.ts';
 import { resolve, type SourceFile } from './resolve.ts';
+import { applyRisks, ciaChecks, isoDate, rate } from './risk.ts';
 import type {
   Analysis,
   Connection,
@@ -21,9 +22,14 @@ const TRUST_RANK: Record<Trust, number> = { untrusted: 0, partner: 1, low: 2, me
 /** Lowest source trust an interface of the given exposure may be reached from. */
 const EXPOSURE_MIN_TRUST: Record<Exposure, number> = { public: 0, partner: 1, internal: 2, private: 99 };
 
-export function analyzeFiles(files: SourceFile[]): Analysis {
+export interface AnalyzeOptions {
+  /** Reference date for risk acceptance expiry (default: today). */
+  now?: Date;
+}
+
+export function analyzeFiles(files: SourceFile[], opts: AnalyzeOptions = {}): Analysis {
   const { landscape, findings } = resolve(files);
-  return analyze(landscape, findings);
+  return analyze(landscape, findings, opts);
 }
 
 /** Helper index over a resolved landscape – shared by the checker and the viewer. */
@@ -126,7 +132,7 @@ export class Index {
 
 const protoMatch = (rule: Protocol, conn: Protocol) => rule === 'any' || rule === conn;
 
-export function analyze(landscape: Landscape, initial: Finding[] = []): Analysis {
+export function analyze(landscape: Landscape, initial: Finding[] = [], opts: AnalyzeOptions = {}): Analysis {
   const findings: Finding[] = [...initial];
   const add = (severity: Severity, code: string, message: string, refs: string[], file?: string) =>
     findings.push({ severity, code, message, refs, file });
@@ -372,7 +378,21 @@ export function analyze(landscape: Landscape, initial: Finding[] = []): Analysis
     }
   }
 
+  // ---------------------------------------------------------------------
+  // 5. Protection needs (CIA), risk rating and the risk register
+  // ---------------------------------------------------------------------
+  ciaChecks(landscape, ix, connectionFiltered, add);
+  const keyOf = (f: Finding) => `${f.code}:${f.refs.join(',')}`;
+  for (const f of findings) {
+    f.key = keyOf(f);
+    f.rating = rate(f, landscape, ix, exposed);
+  }
+  const now = opts.now ?? new Date();
+  applyRisks(landscape, findings, ix, now, add);
+  for (const f of findings) f.key ??= keyOf(f);
+
   const order: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
-  findings.sort((a, b) => order[a.severity] - order[b.severity] || a.code.localeCompare(b.code));
-  return { landscape, findings, connectionRules, connectionFiltered, ruleUsage, exposed, reachability };
+  const lvl = (f: Finding) => ['low', 'medium', 'high', 'critical'].indexOf(f.rating?.level ?? 'low');
+  findings.sort((a, b) => Number(!!a.accepted) - Number(!!b.accepted) || order[a.severity] - order[b.severity] || lvl(b) - lvl(a) || a.code.localeCompare(b.code));
+  return { landscape, findings, connectionRules, connectionFiltered, ruleUsage, exposed, reachability, asOf: isoDate(now) };
 }

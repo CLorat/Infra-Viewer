@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { parse } from 'yaml';
-import { analyzeFiles } from './check.ts';
+import { analyzeFiles, type AnalyzeOptions } from './check.ts';
 import type { SourceFile } from './resolve.ts';
 import type { Analysis, ElementSpec, Finding, LandscapeFile, ZoneSpec } from './types.ts';
 
@@ -48,7 +48,7 @@ export function findYamlFiles(dir: string): string[] {
 }
 
 /** Read every YAML file below `dir` and run the full analysis. */
-export function loadLandscape(dir: string): Analysis & { files: string[] } {
+export function loadLandscape(dir: string, opts: AnalyzeOptions = {}): Analysis & { files: string[] } {
   const paths = findYamlFiles(dir);
   const files: SourceFile[] = [];
   const parseErrors: Finding[] = [];
@@ -62,7 +62,7 @@ export function loadLandscape(dir: string): Analysis & { files: string[] } {
       parseErrors.push({ severity: 'error', code: 'yaml-syntax', message: (e as Error).message.split('\n')[0], refs: [], file });
     }
   }
-  const analysis = analyzeFiles(files);
+  const analysis = analyzeFiles(files, opts);
   analysis.findings.unshift(...parseErrors);
   return { ...analysis, files: files.map((f) => f.file) };
 }

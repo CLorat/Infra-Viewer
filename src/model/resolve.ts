@@ -1,3 +1,4 @@
+import { blankCia, computeCia, validCiaSpec } from './cia.ts';
 import { isCidrLike, parseCidr, parsePorts } from './net.ts';
 import type {
   Connection,
@@ -16,6 +17,9 @@ import type {
   LandscapeFile,
   Policy,
   PortRange,
+  Process,
+  Risk,
+  RiskSpec,
   Zone,
   ZoneSpec,
 } from './types.ts';
@@ -63,6 +67,13 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   const aspects: Aspect[] = [];
   const aspectSpecs: Array<{ spec: AspectSpec; file: string }> = [];
   const systems: System[] = [];
+  const processes: Process[] = [];
+  const riskSpecs: Array<{ spec: RiskSpec; file: string }> = [];
+  const ciaOk = (v: unknown, ctx: string, file: string): boolean => {
+    if (v === undefined || validCiaSpec(v)) return true;
+    err('invalid-value', `${ctx}: cia must look like { c: normal|high|very-high, i: …, a: … }`, [], file);
+    return false;
+  };
   let title = 'Landscape';
 
   const ids = new Map<string, string>(); // id → "zone"/"element" + file
@@ -176,7 +187,12 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
       links: e.links ?? {},
       meta: e.meta ?? {},
       source: { file },
+      redundancy: e.redundancy,
+      ciaOverride: ciaOk(e.cia, `element ${e.id}`, file) ? e.cia : undefined,
+      ciaReason: e.ciaReason,
     });
+    if (e.redundancy && !['none', 'active-passive', 'active-active', 'cluster'].includes(e.redundancy))
+      warn('invalid-value', `element ${e.id}: redundancy must be none, active-passive, active-active or cluster`, [e.id], file);
     for (const c of e.connections ?? []) connSpecs.push({ spec: { ...c, from: c.from ?? e.id } as ConnectionSpec, file });
     for (const child of e.children ?? []) addElement(child, file, e.id);
   };
@@ -211,8 +227,36 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
         meta: s.meta ?? {},
         members: [],
         source: { file },
+        ciaOverride: ciaOk(s.cia, `system ${s.id}`, file) ? s.cia : undefined,
+        ciaReason: s.ciaReason,
+        cia: blankCia(),
+        processes: [],
       });
     }
+    for (const p of data.processes ?? []) {
+      if (typeof p?.id !== 'string' || !ID_RE.test(p.id) || processes.some((x) => x.id === p.id)) {
+        err('invalid-id', `process with invalid or duplicate id ${JSON.stringify(p?.id)}`, [], file);
+        continue;
+      }
+      const cia = blankCia();
+      if (ciaOk(p.cia, `process ${p.id}`, file)) Object.assign(cia, p.cia ?? {});
+      if (!p.cia) warn('cia-missing', `process ${p.id} has no protection needs (cia) – assuming normal`, [], file);
+      processes.push({
+        id: p.id,
+        name: p.name ?? p.id,
+        description: p.description,
+        owner: p.owner,
+        hours: p.hours,
+        cia,
+        rto: p.rto,
+        rpo: p.rpo,
+        systems: asList(p.systems),
+        links: p.links ?? {},
+        meta: p.meta ?? {},
+        source: { file },
+      });
+    }
+    for (const r of data.risks ?? []) riskSpecs.push({ spec: r, file });
   }
 
   const zoneById = new Map(zones.map((z) => [z.id, z]));
@@ -273,6 +317,17 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
   }
   for (const e of elements) for (const s of e.systems) systemById.get(s)!.members.push(e.id);
   for (const s of systems) if (!s.members.length) warn('empty-system', `system ${s.id} has no members`, [], s.source.file);
+  for (const p of processes) {
+    for (const sid of p.systems) if (!systemById.has(sid)) err('unknown-ref', `process ${p.id}: unknown system "${sid}"`, [], p.source.file);
+    p.systems = p.systems.filter((sid) => systemById.has(sid));
+    if (!p.systems.length) warn('process-without-systems', `process ${p.id} uses no systems`, [], p.source.file);
+  }
+  if (processes.length) {
+    const used = new Set(processes.flatMap((p) => p.systems));
+    for (const s of systems)
+      if (!used.has(s.id))
+        findings.push({ severity: 'info', code: 'system-without-process', message: `system ${s.id} supports no business process – its protection needs default to normal`, refs: [], file: s.source.file });
+  }
 
   // Cross-cutting aspects → members, gaps and generated connections
   const aspectIds = new Set<string>();
@@ -555,5 +610,46 @@ export function resolve(files: SourceFile[]): { landscape: Landscape; findings: 
     }
   }
 
-  return { landscape: { title, zones, elements, connections, firewall, policies, aspects, systems }, findings };
+  // Risk register (matched against findings by analyze())
+  const risks: Risk[] = [];
+  const RISK_STATUS = ['open', 'mitigating', 'accepted', 'closed'];
+  const LEVELS = ['low', 'medium', 'high', 'critical'];
+  for (const { spec: r, file } of riskSpecs) {
+    if (typeof r?.id !== 'string' || !ID_RE.test(r.id) || risks.some((x) => x.id === r.id)) {
+      err('invalid-id', `risk with invalid or duplicate id ${JSON.stringify(r?.id)}`, [], file);
+      continue;
+    }
+    if (r.status && !RISK_STATUS.includes(r.status)) err('invalid-value', `risk ${r.id}: status must be ${RISK_STATUS.join(', ')}`, [], file);
+    if (r.level && !LEVELS.includes(r.level)) err('invalid-value', `risk ${r.id}: level must be ${LEVELS.join(', ')}`, [], file);
+    for (const d of [r.until, r.acceptedOn])
+      if (d !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(d))) err('invalid-value', `risk ${r.id}: dates must be YYYY-MM-DD`, [], file);
+    const sysIds = asList(r.systems).filter((x) => systemById.has(x) || (err('unknown-ref', `risk ${r.id}: unknown system "${x}"`, [], file), false));
+    const elIds = asList(r.elements).filter((x) => elById.has(x) || (err('unknown-ref', `risk ${r.id}: unknown element "${x}"`, [], file), false));
+    risks.push({
+      id: r.id,
+      title: r.title ?? r.id,
+      description: r.description,
+      owner: r.owner,
+      status: RISK_STATUS.includes(r.status ?? '') ? r.status! : 'open',
+      covers: r.covers ? (Array.isArray(r.covers) ? r.covers : [r.covers]) : [],
+      systems: sysIds,
+      elements: elIds,
+      level: LEVELS.includes(r.level ?? '') ? r.level! : 'medium',
+      acceptedBy: r.acceptedBy,
+      acceptedOn: r.acceptedOn === undefined ? undefined : String(r.acceptedOn),
+      until: r.until === undefined ? undefined : String(r.until),
+      reason: r.reason,
+      treatment: r.treatment,
+      change: r.change,
+      meta: { ...(r.meta ?? {}), ...(r.level ? { manualLevel: true } : {}) },
+      source: { file },
+      accepted: false,
+      expired: false,
+      findings: [],
+    });
+  }
+
+  const landscape: Landscape = { title, zones, elements, connections, firewall, policies, aspects, systems, processes, risks };
+  computeCia(landscape, findings);
+  return { landscape, findings };
 }

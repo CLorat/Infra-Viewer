@@ -55,6 +55,7 @@ elements:
     name: Message Broker
     kind: queue
     systems: [webshop, wms-new]   # shared event bus
+    redundancy: cluster           # 3-node RabbitMQ cluster
     zone: db
     tech: RabbitMQ 3.13 cluster
     ip: 10.0.130.20

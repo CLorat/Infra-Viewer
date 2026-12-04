@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Business processes and their protection needs (CIA: normal | high | very-high).
+# The values flow down: process → systems it uses → their components → the servers
+# those run on (maximum principle). See `cia` / `ciaReason` on systems and elements
+# for raising or – with a reason – lowering a value.
+
+processes:
+  - id: online-sales
+    name: Online sales
+    description: Customers browse, order and pay in the webshop
+    owner: Head of E-Commerce
+    hours: 24x7
+    cia: { c: high, i: high, a: high }      # customer data (PII), payments
+    rto: 4h
+    rpo: 15m
+    systems: [webshop, erp]
+
+  - id: accounting
+    name: Financial accounting
+    owner: CFO
+    hours: Mon-Fri 07-19
+    cia: { c: high, i: very-high, a: normal }   # bookings must be correct, a day of downtime is tolerable
+    rto: 1d
+    rpo: 1h
+    systems: [erp]
+
+  - id: outbound-shipping
+    name: Outbound shipping
+    description: Picking, packing, labelling and handing over to carriers
+    owner: Head of Logistics
+    hours: 24x7
+    cia: { c: normal, i: high, a: very-high }   # trucks leave on schedule
+    rto: 2h
+    rpo: 15m
+    systems: [wms-new, wms-legacy, tms]
+
+  - id: crossdocking
+    name: Cross-docking
+    owner: Head of Logistics
+    hours: Mon-Sat 04-22
+    cia: { c: normal, i: high, a: high }
+    rto: 4h
+    rpo: 1h
+    systems: [crossdock, wms-new]

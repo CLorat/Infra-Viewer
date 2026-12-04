@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../schema/landscape.schema.json
+#
+# Risk register. Every finding of `npm run check` is a problem until a risk covering it
+# is *accepted* – by its owner, with a reason and an expiry date. Expired acceptances
+# fail the check again. Risks the tool cannot detect are listed here without `covers`.
+#
+# Accepting a risk is a pull request that the owner approves (see CODEOWNERS).
+
+risks:
+  - id: R-2026-009
+    title: Webshop reverse proxy terminates TLS in the DMZ
+    covers: { code: cia-zone, refs: [reverse-proxy] }
+    owner: Head of E-Commerce
+    status: accepted
+    acceptedBy: Head of E-Commerce
+    acceptedOn: 2026-06-15
+    until: 2027-06-30
+    reason: TLS termination at the edge is by design. The proxy is hardened, runs a WAF and holds no data at rest.
+
+  - id: R-2026-014
+    title: Handheld scanners use telnet to WMS (legacy)
+    covers:
+      - { code: [unencrypted-crossing, cia-no-auth], from: hand-scanners, to: wms-legacy }
+    owner: Head of Logistics
+    status: accepted
+    acceptedBy: Head of Logistics
+    acceptedOn: 2026-09-01
+    until: 2027-03-31
+    reason: Scanner VLAN is isolated; WMS (legacy) is switched off when the migration to WMS (new) is done.
+    change: CHG-1234
+
+  - id: R-2026-015
+    title: WMS (legacy) runs on a single server
+    covers: { code: cia-spof, refs: [wms-legacy] }
+    owner: Head of Logistics
+    status: mitigating                  # being worked on – still a problem until done or accepted
+    treatment: Migration of all picking to WMS (new), planned for Q1 2027
+    change: CHG-1234
+
+  - id: R-2026-016
+    title: Label printers only speak raw TCP 9100 without TLS or authentication
+    covers:
+      - { code: [unencrypted-crossing, cia-no-auth], to: label-printers }
+    owner: Head of Logistics
+    status: accepted
+    acceptedBy: Head of Logistics
+    acceptedOn: 2026-10-10
+    until: 2027-10-31
+    reason: Zebra printers support no TLS on port 9100. Printers sit in their own VLAN; only TMS and WMS may reach them.
+
+  - id: R-2026-020
+    title: Only one developer knows the crossdock planner
+    description: Knowledge risk – no documentation, no second maintainer.
+    systems: [crossdock]
+    owner: Head of Logistics
+    status: open

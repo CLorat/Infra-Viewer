@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Index } from '../model/check';
 import { formatPorts } from '../model/net';
 import { flowsCsv, serverView, systemView } from '../model/views';
-import type { Analysis, ConnectionType, Finding, Severity } from '../model/types';
+import type { Analysis, CiaDim, ConnectionType, Finding, Risk, Severity } from '../model/types';
+import { CIA_COLOR, CiaChips, RisksPanel } from './governance';
 import { Canvas, type CanvasHandle, type Emphasis, type Selection } from './Canvas';
 import { ancestors, aspectBadges, buildEdges, buildTree, layout, representative, ROOT } from './graph';
 import { HtmlIcon, KIND_ICON } from './icons';
@@ -22,7 +23,9 @@ export function App() {
   /** The analysis as seen by the current view (network = as modelled, systems / servers = derived). */
   const analysis = useMemo(() => (viewMode === 'systems' ? systemView(base) : viewMode === 'servers' ? serverView(base) : base), [base, viewMode]);
   const [systemFocus, setSystemFocus] = useState<string | null>(null);
-  const [bottom, setBottom] = useState<'checks' | 'flows' | null>('checks');
+  const [bottom, setBottom] = useState<'checks' | 'flows' | 'risks' | null>('checks');
+  const [showAccepted, setShowAccepted] = useState(false);
+  const [ciaColor, setCiaColor] = useState<CiaDim | null>(null);
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('all');
   const [showSystems, setShowSystems] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -64,15 +67,33 @@ export function App() {
     if (v === 'servers') setBottom('flows');
     else if (bottom === 'flows') setBottom('checks');
   };
+  /** What a focus key (system id, "process:<id>", "risk:<id>") highlights. */
+  const focusTargets = (key: string | null): { members: string[]; systems: string[] } => {
+    if (!key) return { members: [], systems: [] };
+    const l = analysis.landscape;
+    const sysMembers = (ids: string[]) => ids.flatMap((sid) => l.systems.find((x) => x.id === sid)?.members ?? []);
+    if (key.startsWith('process:')) {
+      const p = l.processes.find((x) => x.id === key.slice(8));
+      return { members: sysMembers(p?.systems ?? []), systems: p?.systems ?? [] };
+    }
+    if (key.startsWith('risk:')) {
+      const r = l.risks.find((x) => x.id === key.slice(5));
+      if (!r) return { members: [], systems: [] };
+      const fromFindings = analysis.findings.filter((f) => f.risk === r.id).flatMap((f) => f.refs).filter((x) => l.elements.some((e) => e.id === x));
+      return { members: [...new Set([...r.elements, ...fromFindings, ...sysMembers(r.systems)])], systems: r.systems };
+    }
+    return { members: sysMembers([key]), systems: [key] };
+  };
   const focusSystem = (id: string | null) => {
     setSystemFocus(id);
     setAspectFocus(null);
     setSelection(null);
-    const sys = id ? analysis.landscape.systems.find((x) => x.id === id) : null;
-    if (sys) {
+    const t = focusTargets(id);
+    if (t.members.length) {
       // the system's own box(es) in the systems view, else its members wherever they run
-      const groups = analysis.landscape.zones.filter((z) => z.display?.systems.includes(sys.id)).map((z) => z.id);
-      canvas.current?.focusMany(groups.length ? groups : sys.members);
+      const groups = analysis.landscape.zones.filter((z) => z.display?.systems.some((s) => t.systems.includes(s))).map((z) => z.id);
+      const ids = t.members.filter((m) => tree.has(m)).map((m) => representative(tree, collapsed, m));
+      canvas.current?.focusMany([...groups, ...ids]);
     }
   };
   const focusAspect = (id: string | null) => {
@@ -107,10 +128,13 @@ export function App() {
     const sev = new Map<string, { error: number; warning: number; info: number }>();
     const counts = { error: 0, warning: 0, info: 0 };
     for (const f of analysis.findings) {
-      counts[f.severity]++;
       for (const r of new Set(f.refs)) {
         if (!byRef.has(r)) byRef.set(r, []);
         byRef.get(r)!.push(f);
+      }
+      if (f.accepted) continue; // covered by an accepted risk – listed, but not a problem
+      counts[f.severity]++;
+      for (const r of new Set(f.refs)) {
         if (!sev.has(r)) sev.set(r, { error: 0, warning: 0, info: 0 });
         sev.get(r)![f.severity]++;
       }
@@ -139,8 +163,8 @@ export function App() {
       const zones = analysis.landscape.zones.filter((z) => [z.id, z.name, ...z.cidrs, z.vlan ? `vlan ${z.vlan}` : ''].some((v) => v.toLowerCase().includes(q))).map((z) => z.id);
       return { nodes: withAncestors([...hits, ...zones]), edges: new Set(), hot: new Set(hits) };
     }
-    const sf = analysis.landscape.systems.find((x) => x.id === systemFocus);
-    if (sf && !selection) {
+    const sf = focusTargets(systemFocus);
+    if (sf.members.length && !selection) {
       const ids = sf.members.filter((x) => tree.has(x)).map(rep);
       const es = edges.filter((e) => e.connections.some((c) => ids.includes(rep(c.from)) || ids.includes(rep(c.to))));
       return { nodes: withAncestors([...ids, ...es.flatMap((e) => [e.source, e.target])]), edges: new Set(es.map((e) => e.id)), hot: new Set(ids) };
@@ -287,7 +311,16 @@ export function App() {
     a.click();
   };
 
-  const visibleFindings = analysis.findings.filter((f) => sevFilter.has(f.severity));
+  const visibleFindings = analysis.findings.filter((f) => sevFilter.has(f.severity) && (showAccepted || !f.accepted));
+  const acceptedCount = analysis.findings.filter((f) => f.accepted).length;
+  const openRisks = base.landscape.risks.filter((r) => !r.accepted && r.status !== 'closed').length;
+  const riskMap = useMemo(() => new Map(base.landscape.risks.map((r) => [r.id, r])), [base]);
+  const tint = useMemo(() => {
+    const m = new Map<string, string>();
+    if (!ciaColor) return m;
+    for (const e of analysis.landscape.elements) if (e.cia) m.set(e.id, CIA_COLOR[e.cia[ciaColor]]);
+    return m;
+  }, [analysis, ciaColor]);
   const l = analysis.landscape;
 
   return (
@@ -316,6 +349,15 @@ export function App() {
             🌐 Attack surface
           </button>
         </div>
+        {l.processes.length > 0 && (
+          <div className="group" title="Colour elements by their protection needs (from the business processes)">
+            {(['c', 'i', 'a'] as CiaDim[]).map((d) => (
+              <button key={d} className={ciaColor === d ? 'active' : ''} onClick={() => setCiaColor((x) => (x === d ? null : d))} title={{ c: 'Confidentiality', i: 'Integrity', a: 'Availability' }[d]}>
+                {d.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="group" title="Level of detail">
           <button onClick={() => setLevel('zones')} title={viewMode === 'systems' ? 'Only systems – shows system-to-system traffic' : 'Only zones – shows zone-to-zone traffic'}>
             {viewMode === 'systems' ? 'Boxes' : 'Zones'}
@@ -364,6 +406,12 @@ export function App() {
             <HtmlIcon name="brick-wall" size={14} /> Needed rules
           </button>
         )}
+        {l.risks.length > 0 && (
+          <button className={`flows-btn ${bottom === 'risks' ? 'active' : ''}`} onClick={() => setBottom((b) => (b === 'risks' ? null : 'risks'))} title="Risk register">
+            <HtmlIcon name="shield-exclamation-point" size={14} /> Risks
+            {openRisks > 0 && <span className="gap-count">{openRisks}</span>}
+          </button>
+        )}
         <button className={`counts ${counts.error ? 'has-errors' : ''}`} onClick={() => setBottom((b) => (b === 'checks' ? null : 'checks'))}>
           <span style={{ color: SEVERITY_COLOR.error }}>
             {SEVERITY_ICON.error} {counts.error}
@@ -374,6 +422,7 @@ export function App() {
           <span style={{ color: SEVERITY_COLOR.info }}>
             {SEVERITY_ICON.info} {counts.info}
           </span>
+          {acceptedCount > 0 && <span className="muted" title="covered by accepted risks">✓ {acceptedCount}</span>}
         </button>
       </header>
 
@@ -389,6 +438,7 @@ export function App() {
           emphasis={emphasis}
           severityByRef={severityByRef}
           badges={badges}
+          tint={tint}
           fitKey={viewMode}
           onSelect={setSelection}
           onToggle={toggle}
@@ -422,9 +472,35 @@ export function App() {
                       </span>
                     </span>
                   </button>
+                  {base.landscape.processes.length > 0 && <CiaChips cia={s.cia} a={base} small />}
                 </div>
               );
             })}
+            {base.landscape.processes.length > 0 && (
+              <>
+                <p className="small muted cia-legend">
+                  Protection needs: <span style={{ color: CIA_COLOR.normal }}>■ normal</span> <span style={{ color: CIA_COLOR.high }}>■ high</span>{' '}
+                  <span style={{ color: CIA_COLOR['very-high'] }}>■ very high</span>
+                </p>
+                <h4>Business processes</h4>
+                {base.landscape.processes.map((p) => (
+                  <div key={p.id} className={`aspect-row${systemFocus === 'process:' + p.id ? ' focused' : ''}`}>
+                    <button
+                      className="aspect-name"
+                      onClick={() => focusSystem(systemFocus === 'process:' + p.id ? null : 'process:' + p.id)}
+                      title={`${p.description ?? ''}\nowner: ${p.owner ?? '–'} · ${p.hours ?? ''}${p.rto ? ` · RTO ${p.rto}` : ''}${p.rpo ? ` · RPO ${p.rpo}` : ''}`}
+                    >
+                      <HtmlIcon name="workflow" size={13} color="#475569" tile />
+                      <span>
+                        {p.name}
+                        <span className="muted small"> · {p.systems.map((x) => base.landscape.systems.find((y) => y.id === x)?.name ?? x).join(', ')}</span>
+                      </span>
+                    </button>
+                    <CiaChips cia={p.cia} small />
+                  </div>
+                ))}
+              </>
+            )}
           </div>
         )}
         {showAspects && aspects.length > 0 && (
@@ -542,6 +618,13 @@ export function App() {
             }}
           />
         )}
+        {bottom === 'risks' && (
+          <RisksPanel
+            analysis={base}
+            onClose={() => setBottom(null)}
+            onPick={(r: Risk) => focusSystem(systemFocus === 'risk:' + r.id ? null : 'risk:' + r.id)}
+          />
+        )}
         {bottom === 'checks' && (
           <div className="panel findings-panel">
             <div className="panel-head">
@@ -565,11 +648,17 @@ export function App() {
                   </span>
                 </label>
               ))}
+              {acceptedCount > 0 && (
+                <label className="small" title="Findings covered by an accepted risk">
+                  <input type="checkbox" checked={showAccepted} onChange={() => setShowAccepted((x) => !x)} />
+                  <span className="ok-text">accepted ({acceptedCount})</span>
+                </label>
+              )}
               <button className="close" onClick={() => setBottom(null)}>
                 ✕
               </button>
             </div>
-            {visibleFindings.length === 0 ? <p className="muted small">Nothing to show 🎉</p> : <FindingList findings={visibleFindings} onClick={onFinding} />}
+            {visibleFindings.length === 0 ? <p className="muted small">Nothing to show 🎉</p> : <FindingList findings={visibleFindings} risks={riskMap} onClick={onFinding} />}
           </div>
         )}
 
@@ -582,6 +671,7 @@ export function App() {
           onFocus={focusOn}
           onFocusAspect={(id) => focusAspect(id)}
           onFocusSystem={(id) => focusSystem(id)}
+          risks={riskMap}
           base={base}
           onClose={() => setSelection(null)}
         />

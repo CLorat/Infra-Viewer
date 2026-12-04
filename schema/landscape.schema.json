@@ -50,6 +50,18 @@
       "items": {
         "$ref": "#/definitions/system"
       }
+    },
+    "processes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/process"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/risk"
+      }
     }
   },
   "definitions": {
@@ -454,6 +466,21 @@
             "type": "string"
           },
           "description": "Systems (business purposes) this element belongs to; inherited by its children. A shared device may list several."
+        },
+        "cia": {
+          "$ref": "#/definitions/cia",
+          "description": "Override inherited protection needs (lowering needs ciaReason)"
+        },
+        "ciaReason": {
+          "type": "string"
+        },
+        "redundancy": {
+          "enum": [
+            "none",
+            "active-passive",
+            "active-active",
+            "cluster"
+          ]
         }
       }
     },
@@ -693,6 +720,208 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        },
+        "cia": {
+          "$ref": "#/definitions/cia",
+          "description": "Raise (or with ciaReason lower) what the processes demand"
+        },
+        "ciaReason": {
+          "type": "string"
+        }
+      }
+    },
+    "ciaLevel": {
+      "enum": [
+        "normal",
+        "high",
+        "very-high"
+      ]
+    },
+    "cia": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Protection needs: confidentiality, integrity, availability",
+      "properties": {
+        "c": {
+          "$ref": "#/definitions/ciaLevel"
+        },
+        "i": {
+          "$ref": "#/definitions/ciaLevel"
+        },
+        "a": {
+          "$ref": "#/definitions/ciaLevel"
+        }
+      }
+    },
+    "process": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "hours": {
+          "type": "string"
+        },
+        "cia": {
+          "$ref": "#/definitions/cia"
+        },
+        "rto": {
+          "type": "string",
+          "pattern": "^\\s*\\d+(\\.\\d+)?\\s*(m|min|h|d|w)\\s*$",
+          "description": "e.g. 15m, 4h, 1d"
+        },
+        "rpo": {
+          "type": "string",
+          "pattern": "^\\s*\\d+(\\.\\d+)?\\s*(m|min|h|d|w)\\s*$",
+          "description": "e.g. 15m, 4h, 1d"
+        },
+        "systems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "meta": {
+          "$ref": "#/definitions/meta"
+        }
+      }
+    },
+    "riskMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "risk": {
+      "type": "object",
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "mitigating",
+            "accepted",
+            "closed"
+          ]
+        },
+        "covers": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/riskMatch"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/riskMatch"
+              }
+            }
+          ]
+        },
+        "systems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "level": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        "acceptedBy": {
+          "type": "string"
+        },
+        "acceptedOn": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "until": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "treatment": {
+          "type": "string"
+        },
+        "change": {
+          "type": "string"
         },
         "meta": {
           "$ref": "#/definitions/meta"

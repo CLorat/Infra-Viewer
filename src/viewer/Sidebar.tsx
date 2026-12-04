@@ -1,6 +1,7 @@
 import type { Index } from '../model/check';
 import { formatPorts } from '../model/net';
-import type { Analysis, Connection, Finding, FirewallRule, Meta } from '../model/types';
+import type { Analysis, Connection, Finding, FirewallRule, Meta, Risk } from '../model/types';
+import { CiaTable, FindingRisk, RiskPill, riskState } from './governance';
 import type { Selection } from './Canvas';
 import type { EdgeInfo } from './graph';
 import { HtmlIcon, KIND_ICON, TRUST_ICON } from './icons';
@@ -17,10 +18,11 @@ interface Props {
   onFocusSystem(id: string): void;
   /** The model as written (the current view may be derived from it). */
   base: Analysis;
+  risks?: Map<string, Risk>;
   onClose(): void;
 }
 
-export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus, onFocusAspect, onFocusSystem, base, onClose }: Props) {
+export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus, onFocusAspect, onFocusSystem, base, risks, onClose }: Props) {
   if (!selection) return null;
   const baseEl = new Map(base.landscape.elements.map((e) => [e.id, e]));
   const baseConn = new Map(base.landscape.connections.map((c) => [c.id, c]));
@@ -97,11 +99,33 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
           </div>
           {z.display.systems.map((sid) => {
             const s = systems.get(sid);
-            return s?.description ? (
-              <p key={sid}>
-                <b>{s.name}:</b> {s.description}
-              </p>
-            ) : null;
+            if (!s) return null;
+            const procs = base.landscape.processes.filter((p) => p.systems.includes(sid));
+            const rs = base.landscape.risks.filter((r) => r.systems.includes(sid));
+            return (
+              <div key={sid} className="system-block">
+                <p>
+                  <b>{s.name}</b>
+                  {s.owner && <span className="muted small"> · {s.owner}</span>}
+                  {s.description && <> – {s.description}</>}
+                </p>
+                {procs.length > 0 && (
+                  <>
+                    <CiaTable cia={s.cia} a={base} />
+                    <p className="small muted">
+                      supports {procs.map((p) => p.name).join(', ')}
+                      {s.rto && ` · RTO ${s.rto}`}
+                      {s.rpo && ` · RPO ${s.rpo}`}
+                    </p>
+                  </>
+                )}
+                {rs.map((r) => (
+                  <p key={r.id} className="small">
+                    <RiskPill level={r.level} /> <b>{r.id}</b> {r.title} <span className={riskState(r).cls}>({riskState(r).text})</span>
+                  </p>
+                ))}
+              </div>
+            );
           })}
           <h3>Parts ({members.length})</h3>
           {members.map((m) => (
@@ -188,6 +212,13 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
             <div className="pills" style={{ marginTop: 6 }}>
               <span className="muted small">part of</span> <SystemChips ids={el.systems} />
             </div>
+          )}
+          {el.cia && (
+            <>
+              <h3>Protection needs</h3>
+              <CiaTable cia={el.cia} a={base} />
+              {el.redundancy && <p className="small muted">redundancy: {el.redundancy}</p>}
+            </>
           )}
           {analysis.view?.hosted?.[el.id] && (
             <>
@@ -308,7 +339,7 @@ export function Sidebar({ analysis, ix, selection, edges, findingsByRef, onFocus
           {fs.length > 0 && (
             <>
               <h3>Findings ({fs.length})</h3>
-              <FindingList findings={fs} />
+              <FindingList findings={fs} risks={risks} />
             </>
           )}
 
@@ -427,7 +458,7 @@ function ConnectionCard({
         )}
       </div>
       {!compact && <div className="muted small">defined in {c.source.file}</div>}
-      {findings.length > 0 && <FindingList findings={findings} />}
+      {findings.length > 0 && <FindingList findings={findings} risks={new Map(analysis.landscape.risks.map((r) => [r.id, r]))} />}
     </div>
   );
 }
@@ -461,17 +492,20 @@ function RuleList({ rules, analysis }: { rules: FirewallRule[]; analysis: Analys
   );
 }
 
-export function FindingList({ findings, onClick }: { findings: Finding[]; onClick?: (f: Finding) => void }) {
+export function FindingList({ findings, onClick, risks }: { findings: Finding[]; onClick?: (f: Finding) => void; risks?: Map<string, Risk> }) {
   return (
     <ul className="findings">
       {findings.map((f, i) => (
-        <li key={i} onClick={() => onClick?.(f)} className={onClick ? 'clickable' : ''}>
-          <span style={{ color: SEVERITY_COLOR[f.severity] }}>{SEVERITY_ICON[f.severity]}</span>
+        <li key={i} onClick={() => onClick?.(f)} className={`${onClick ? 'clickable' : ''}${f.accepted ? ' accepted' : ''}`}>
+          <span style={{ color: f.accepted ? '#15803d' : SEVERITY_COLOR[f.severity] }}>{f.accepted ? '✓' : SEVERITY_ICON[f.severity]}</span>
           <div>
-            <div>{f.message}</div>
+            <div>
+              {f.rating && <RiskPill level={f.rating.level} />} {f.message}
+            </div>
             <div className="muted small">
               {f.code}
               {f.file ? ` · ${f.file}` : ''}
+              <FindingRisk f={f} risks={risks} />
             </div>
           </div>
         </li>

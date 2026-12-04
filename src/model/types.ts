@@ -119,7 +119,84 @@ export interface ElementSpec {
   /** URL to repo, runbook, dashboard ... */
   links?: Record<string, string>;
   meta?: Meta;
+  /** Override the inherited protection needs (only lowering needs `ciaReason`). */
+  cia?: CiaSpec;
+  ciaReason?: string;
+  /** How the element survives the loss of one instance. */
+  redundancy?: Redundancy;
 }
+
+export type Redundancy = 'none' | 'active-passive' | 'active-active' | 'cluster';
+
+/** Protection needs (BSI style): normal < high < very-high. */
+export type CiaLevel = 'normal' | 'high' | 'very-high';
+export interface CiaSpec {
+  c?: CiaLevel;
+  i?: CiaLevel;
+  a?: CiaLevel;
+}
+
+/** A business process. Its protection needs flow down to the systems it uses. */
+export interface ProcessSpec {
+  id: string;
+  name?: string;
+  description?: string;
+  /** Business process owner. */
+  owner?: string;
+  /** Operating hours, e.g. "24x7", "Mon-Fri 06-22". */
+  hours?: string;
+  cia?: CiaSpec;
+  /** Maximum tolerable downtime / data loss, e.g. "2h", "15m", "1d". */
+  rto?: string;
+  rpo?: string;
+  systems?: string[];
+  links?: Record<string, string>;
+  meta?: Meta;
+}
+
+export type RiskStatus = 'open' | 'mitigating' | 'accepted' | 'closed';
+
+/** Which findings a risk covers. All given criteria must match. */
+export interface RiskMatchSpec {
+  code?: string | string[];
+  /** Ids that must all appear in the finding's refs (element, connection, rule …). */
+  refs?: string[];
+  from?: string;
+  to?: string;
+  /** Substring of the finding message. */
+  message?: string;
+}
+
+/**
+ * A risk in the register. Detected findings stay problems until a risk covering
+ * them is accepted – with owner, reason and an expiry date.
+ */
+export interface RiskSpec {
+  id: string;
+  title: string;
+  description?: string;
+  /** Who decides – usually the business / system owner. */
+  owner?: string;
+  status?: RiskStatus;
+  /** Findings this risk is about. Omit for risks the tool cannot detect. */
+  covers?: RiskMatchSpec | RiskMatchSpec[];
+  /** For manual risks: what is affected (used for the rating and the viewer). */
+  systems?: string[];
+  elements?: string[];
+  /** Manual rating (else derived from the covered findings). */
+  level?: RiskLevel;
+  acceptedBy?: string;
+  acceptedOn?: string;
+  /** Acceptance expires – then it is a problem again. */
+  until?: string;
+  reason?: string;
+  /** What is done about it (and the change ticket, e.g. a GLPI change). */
+  treatment?: string;
+  change?: string;
+  meta?: Meta;
+}
+
+export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
 
 export interface ConnectionSpec {
   id?: string;
@@ -207,6 +284,9 @@ export interface SystemSpec {
   icon?: string;
   color?: string;
   criticality?: 'low' | 'medium' | 'high' | 'critical';
+  /** Raise (or, with ciaReason, lower) what the processes demand. */
+  cia?: CiaSpec;
+  ciaReason?: string;
   links?: Record<string, string>;
   meta?: Meta;
 }
@@ -230,6 +310,8 @@ export interface LandscapeFile {
   policies?: PolicySpec[];
   aspects?: AspectSpec[];
   systems?: SystemSpec[];
+  processes?: ProcessSpec[];
+  risks?: RiskSpec[];
 }
 
 // ---------------------------------------------------------------------------
@@ -297,6 +379,64 @@ export interface Element {
   links: Record<string, string>;
   meta: Meta;
   source: SourceRef;
+  redundancy?: Redundancy;
+  ciaOverride?: CiaSpec;
+  ciaReason?: string;
+  /** Effective protection needs (from systems, things running on it, overrides). */
+  cia?: Cia;
+}
+
+export type CiaDim = 'c' | 'i' | 'a';
+/** Effective protection needs with an explanation per dimension. */
+export interface Cia {
+  c: CiaLevel;
+  i: CiaLevel;
+  a: CiaLevel;
+  /** Where each value comes from, e.g. ["process:outbound-shipping", "system:wms-new"]. */
+  why: Record<CiaDim, string[]>;
+}
+
+export interface Process {
+  id: string;
+  name: string;
+  description?: string;
+  owner?: string;
+  hours?: string;
+  cia: Cia;
+  rto?: string;
+  rpo?: string;
+  systems: string[];
+  links: Record<string, string>;
+  meta: Meta;
+  source: SourceRef;
+}
+
+export interface Risk {
+  id: string;
+  title: string;
+  description?: string;
+  owner?: string;
+  status: RiskStatus;
+  covers: RiskMatchSpec[];
+  systems: string[];
+  elements: string[];
+  /** Manual level, or the highest level of the covered findings. */
+  level: RiskLevel;
+  acceptedBy?: string;
+  acceptedOn?: string;
+  until?: string;
+  reason?: string;
+  treatment?: string;
+  change?: string;
+  meta: Meta;
+  source: SourceRef;
+  /** Computed: accepted and not expired. */
+  accepted: boolean;
+  expired: boolean;
+  /** Days until the acceptance expires (negative = expired). */
+  daysLeft?: number;
+  /** Keys of the findings it covers. */
+  findings: string[];
 }
 
 export interface Connection {
@@ -331,6 +471,14 @@ export interface System {
   meta: Meta;
   members: string[];
   source: SourceRef;
+  ciaOverride?: CiaSpec;
+  ciaReason?: string;
+  /** Effective protection needs (processes + own values). */
+  cia: Cia;
+  processes: string[];
+  /** Strictest RTO / RPO of its processes. */
+  rto?: string;
+  rpo?: string;
 }
 
 export interface Aspect {
@@ -381,6 +529,14 @@ export interface Finding {
   /** Element / connection / rule / zone ids the finding is about. */
   refs: string[];
   file?: string;
+  /** Stable fingerprint: code + refs. Used to match risks. */
+  key?: string;
+  /** Risk rating from severity, exposure and the protection needs of what is affected. */
+  rating?: { level: RiskLevel; impact: CiaLevel; dims: CiaDim[] };
+  /** Risk in the register covering this finding. */
+  risk?: string;
+  /** Covered by an accepted, unexpired risk – not counted as a problem. */
+  accepted?: boolean;
 }
 
 export interface Landscape {
@@ -392,6 +548,8 @@ export interface Landscape {
   policies: Policy[];
   aspects: Aspect[];
   systems: System[];
+  processes: Process[];
+  risks: Risk[];
 }
 
 export interface Reachability {
@@ -415,6 +573,8 @@ export interface Analysis {
   /** element ids reachable (via firewall-allowed paths) from untrusted zones. */
   exposed: Record<string, { viaRules: string[]; interfaces: string[] }>;
   reachability: Reachability[];
+  /** Date the analysis was made (risk expiry is relative to it), YYYY-MM-DD. */
+  asOf?: string;
   /** Present on derived views (systems / servers). */
   view?: ViewInfo;
 }

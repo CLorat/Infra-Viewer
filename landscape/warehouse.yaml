@@ -17,6 +17,7 @@ elements:
   - id: tms-app
     name: TMS
     kind: service
+    redundancy: active-passive   # VMware HA restarts the VM on the other host
     zone: app
     parent: esx-01
     tech: TMS on Windows Server 2019 (VM)
@@ -34,6 +35,7 @@ elements:
   - id: wms-legacy
     name: WMS (legacy)
     kind: service
+    redundancy: none             # single physical box, replaced by WMS (new)
     zone: app
     parent: esx-02
     tech: Legacy WMS, Windows Server 2012 R2 (VM)
@@ -54,6 +56,7 @@ elements:
       - id: wms-api
         name: WMS API
         kind: service
+        redundancy: active-active  # 3 replicas
         tech: Go
         owner: team-logistics
         systems: [wms-new]
@@ -79,6 +82,7 @@ elements:
   - id: wms-db
     name: WMS DB
     kind: database
+    redundancy: active-passive
     parent: pg-01                # second Postgres instance on the same physical server
     tech: PostgreSQL 16
     systems: [wms-new]

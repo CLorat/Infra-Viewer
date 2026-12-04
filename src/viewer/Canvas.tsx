@@ -36,6 +36,8 @@ interface Props {
   emphasis: Emphasis;
   severityByRef: Map<string, { error: number; warning: number; info: number }>;
   badges: Map<string, AspectBadge[]>;
+  /** Optional colour per node (e.g. protection needs). */
+  tint?: Map<string, string>;
   /** Changing this re-fits the view (e.g. when switching between views). */
   fitKey?: string;
   onSelect(sel: Selection): void;
@@ -233,6 +235,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
 
     const e = info.element!;
     const color = KIND_COLOR[e.kind] ?? '#475569';
+    const tintC = props.tint?.get(e.id);
     const ifaceY0 = expanded ? ZONE_HEADER + 4 : HEADER_H;
     const ifaces = visibleInterfaces(e).map((i, idx) => {
       const ex = EXPOSURE_STYLE[i.exposure];
@@ -293,7 +296,7 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     if (expanded) {
       return (
         <g key={n.id} {...common} className={`${common.className} container`}>
-          <rect width={w} height={h} rx={10} fill="rgba(255,255,255,0.72)" stroke={color} strokeWidth={isSel ? 3 : 1.2} />
+          <rect width={w} height={h} rx={10} fill="rgba(255,255,255,0.72)" stroke={tintC ?? color} strokeWidth={isSel ? 3 : tintC ? 2.5 : 1.2} />
           <IconTile name={e.icon} fallback={KIND_ICON[e.kind]} x={10} y={6} size={22} color={color} />
           <text x={40} y={22} className="container-title">
             {e.name}
@@ -312,8 +315,8 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     const hidden = info.children.length ? countDescendants(tree, n.id) : 0;
     return (
       <g key={n.id} {...common} className={`${common.className} leaf`}>
-        <rect width={w} height={h} rx={8} className="leaf-bg" stroke={isSel ? '#0f172a' : color} strokeWidth={isSel ? 2.5 : 1.2} />
-        <rect width={5} height={h} rx={2} fill={color} />
+        <rect width={w} height={h} rx={8} className="leaf-bg" stroke={isSel ? '#0f172a' : (tintC ?? color)} strokeWidth={isSel ? 2.5 : tintC ? 2.5 : 1.2} style={tintC ? { fill: tintC + '1c' } : undefined} />
+        <rect width={tintC ? 8 : 5} height={h} rx={2} fill={tintC ?? color} />
         <IconTile name={e.icon} fallback={KIND_ICON[e.kind]} x={11} y={8} size={30} color={color} />
         <text x={50} y={21} className="node-title">
           {e.name}

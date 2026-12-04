@@ -264,6 +264,119 @@ describe('server view', () => {
   });
 });
 
+describe('protection needs (CIA)', () => {
+  const cia: Partial<LandscapeFile> = {
+    systems: [{ id: 'shop' }, { id: 'wms' }],
+    processes: [
+      { id: 'sales', cia: { c: 'high', i: 'high', a: 'normal' }, systems: ['shop'], rto: '4h' },
+      { id: 'shipping', cia: { c: 'normal', i: 'normal', a: 'very-high' }, systems: ['wms'], rto: '2h' },
+    ],
+    elements: [
+      { id: 'vm-1', kind: 'vm', zone: 'app', children: [{ id: 'shop-svc', systems: ['shop'] }, { id: 'wms-svc', systems: ['wms'] }] },
+      { id: 'printer', kind: 'printer', zone: 'app', systems: ['shop', 'wms'] },
+    ],
+  };
+  const el = (a: ReturnType<typeof run>, id: string) => a.landscape.elements.find((e) => e.id === id)!;
+
+  it('passes process needs down to systems, components and the servers they run on', () => {
+    const a = run(cia);
+    expect(a.landscape.systems.find((s) => s.id === 'shop')?.cia).toMatchObject({ c: 'high', i: 'high', a: 'normal' });
+    expect(el(a, 'shop-svc').cia).toMatchObject({ c: 'high', a: 'normal' });
+    // a shared device gets the maximum of its systems
+    expect(el(a, 'printer').cia).toMatchObject({ c: 'high', i: 'high', a: 'very-high' });
+    expect(el(a, 'printer').cia?.why.a).toEqual(['process:shipping', 'system:wms']);
+    // a server gets the maximum of what runs on it
+    expect(el(a, 'vm-1').cia).toMatchObject({ c: 'high', a: 'very-high' });
+    expect(el(a, 'vm-1').cia?.why.a).toEqual(['process:shipping', 'system:wms', 'runs:wms-svc']);
+    expect(el(a, 'api').cia).toBeUndefined(); // not in any system
+  });
+  it('takes the strictest RTO of the processes', () => {
+    const a = run({ ...cia, processes: [...cia.processes!, { id: 'p3', systems: ['shop'], rto: '30m', cia: {} }] });
+    expect(a.landscape.systems.find((s) => s.id === 'shop')?.rto).toBe('30m');
+  });
+  it('lowers a value only with a reason', () => {
+    const lowered = (reason?: string) =>
+      run({ ...cia, elements: [{ id: 'printer', kind: 'printer', zone: 'app', systems: ['wms'], cia: { a: 'normal' }, ciaReason: reason }] });
+    const without = lowered();
+    expect(codes(without)).toContain('cia-lowered');
+    expect(el(without, 'printer').cia?.a).toBe('very-high');
+    const withReason = lowered('12 spare printers on site');
+    expect(codes(withReason)).not.toContain('cia-lowered');
+    expect(el(withReason, 'printer').cia?.a).toBe('normal');
+  });
+  it('reports unknown systems in processes', () => {
+    expect(codes(run({ ...cia, processes: [{ id: 'x', systems: ['nope'], cia: {} }] }))).toContain('unknown-ref');
+  });
+  it('checks encryption, zones and redundancy against the needs', () => {
+    const a = run({
+      systems: [{ id: 'shop' }],
+      processes: [{ id: 'sales', cia: { c: 'high', i: 'high', a: 'very-high' }, systems: ['shop'] }],
+      elements: [
+        { id: 'web', zone: 'dmz', systems: ['shop'], redundancy: 'active-active', interfaces: [{ id: 'https', port: 8443 }] },
+        { id: 'svc', zone: 'app', systems: ['shop'], redundancy: 'none', interfaces: [{ id: 'http', port: 8081 }] },
+      ],
+      connections: [{ from: 'web', to: 'svc', auth: 'mtls' }],
+    });
+    expect(codes(a)).toEqual(expect.arrayContaining(['cia-encryption-unknown', 'cia-zone', 'cia-spof']));
+  });
+  it('rates findings by the protection needs of what they affect', () => {
+    const conn = (c: 'normal' | 'high') =>
+      run({
+        systems: [{ id: 's' }],
+        processes: [{ id: 'p', cia: { c, i: 'normal', a: 'normal' }, systems: ['s'] }],
+        elements: [{ id: 'x', zone: 'data', systems: ['s'], interfaces: [{ id: 'p', port: 7000 }] }],
+        connections: [{ from: 'api', to: 'x', encrypted: false }],
+      }, [...rules, { id: 'r9', from: 'api', to: 'x', ports: 7000 }]).findings.find((f) => f.code === 'unencrypted-crossing')!.rating;
+    expect(conn('normal')?.level).toBe('low');
+    expect(conn('high')?.level).toBe('medium');
+  });
+});
+
+describe('risk register', () => {
+  const now = new Date('2026-12-04');
+  const runAt = (extra: Partial<LandscapeFile>, at = now) =>
+    analyzeFiles([{ file: 'base.yaml', data: { ...base, firewall: rules } }, { file: 'extra.yaml', data: extra }], { now: at });
+  const plain: Partial<LandscapeFile> = { connections: [{ from: 'api', to: 'db2', encrypted: false }] };
+  const risk = (r: Partial<import('../src/model/types').RiskSpec>) => ({
+    ...plain,
+    firewall: [...rules, { id: 'r5', from: 'api', to: 'db2', ports: 5432 }],
+    risks: [{ id: 'R1', title: 'plaintext to db2', covers: { code: 'unencrypted-crossing', to: 'db2' }, ...r }],
+  });
+  const problems = (a: ReturnType<typeof runAt>) => a.findings.filter((f) => !f.accepted && f.severity !== 'info').map((f) => f.code);
+  const accept = { status: 'accepted' as const, owner: 'CISO', reason: 'legacy', until: '2027-03-31' };
+
+  it('keeps findings a problem until the risk is accepted', () => {
+    const a = analyzeFiles([{ file: 'b.yaml', data: { ...base, ...risk({ status: 'open' }) } }], { now });
+    expect(problems(a)).toContain('unencrypted-crossing');
+    expect(a.findings.find((f) => f.code === 'unencrypted-crossing')?.risk).toBe('R1');
+  });
+  it('removes accepted findings from the problems', () => {
+    const a = analyzeFiles([{ file: 'b.yaml', data: { ...base, ...risk(accept) } }], { now });
+    expect(problems(a)).not.toContain('unencrypted-crossing');
+    expect(a.landscape.risks[0]).toMatchObject({ accepted: true, findings: ['unencrypted-crossing:api->db2#1,api,db2'] });
+  });
+  it('warns before and fails after the acceptance expires', () => {
+    const soon = analyzeFiles([{ file: 'b.yaml', data: { ...base, ...risk(accept) } }], { now: new Date('2027-03-20') });
+    expect(problems(soon)).toContain('risk-expiring');
+    const late = analyzeFiles([{ file: 'b.yaml', data: { ...base, ...risk(accept) } }], { now: new Date('2027-04-01') });
+    expect(late.findings.filter((f) => f.severity === 'error').map((f) => f.code)).toContain('risk-expired');
+    expect(problems(late)).toContain('unencrypted-crossing');
+  });
+  it('rejects acceptances without owner, reason or expiry', () => {
+    const a = analyzeFiles([{ file: 'b.yaml', data: { ...base, ...risk({ status: 'accepted' }) } }], { now });
+    expect(codes(a)).toContain('risk-incomplete');
+    expect(problems(a)).toContain('unencrypted-crossing');
+  });
+  it('reports risks whose finding is gone', () => {
+    const a = runAt({ risks: [{ id: 'R2', title: 'old', covers: { code: 'unencrypted-crossing', to: 'db' }, ...accept }] });
+    expect(codes(a)).toContain('risk-stale');
+  });
+  it('lists open manual risks as problems', () => {
+    const a = runAt({ risks: [{ id: 'R3', title: 'bus factor', elements: ['api'] }] });
+    expect(problems(a)).toContain('risk-open');
+  });
+});
+
 describe('example landscape', () => {
   it('matches the JSON schema', () => {
     const schema = JSON.parse(readFileSync('schema/landscape.schema.json', 'utf8'));
@@ -275,8 +388,8 @@ describe('example landscape', () => {
     }
   });
   it('has no errors', () => {
-    const a = loadLandscape('landscape');
-    expect(a.findings.filter((f) => f.severity === 'error')).toEqual([]);
+    const a = loadLandscape('landscape', { now: new Date('2026-12-04') });
+    expect(a.findings.filter((f) => f.severity === 'error' && !f.accepted)).toEqual([]);
     expect(Object.keys(a.exposed)).toEqual(['reverse-proxy']);
   });
 });
