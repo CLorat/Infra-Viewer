@@ -24,8 +24,13 @@ export function App() {
   const [base, setBase] = useState<Analysis>(initial);
   const [viewMode, setViewMode] = useState<ViewMode>('network');
   /** The analysis as seen by the current view (network = as modelled, systems / servers = derived). */
-  const analysis = useMemo(() => (viewMode === 'systems' ? systemView(base) : viewMode === 'servers' ? serverView(base) : base), [base, viewMode]);
   const [systemFocus, setSystemFocus] = useState<string | null>(null);
+  /** Systems view: the system that is open (its box holds all its parts, shared ones too). */
+  const openSystem = viewMode === 'systems' && systemFocus && base.landscape.systems.some((s) => s.id === systemFocus) ? systemFocus : null;
+  const analysis = useMemo(
+    () => (viewMode === 'systems' ? systemView(base, openSystem) : viewMode === 'servers' ? serverView(base) : base),
+    [base, viewMode, openSystem],
+  );
   const [bottom, setBottom] = useState<'checks' | 'flows' | 'risks' | 'ops' | null>(null);
   const [display, setDisplay] = useState<Display>(() => loadDisplay(initial.landscape.diagram?.detail));
   const updateDisplay = (d: Display | null) => {
@@ -152,9 +157,17 @@ export function App() {
   };
   const badges = useMemo(() => aspectBadges(analysis), [analysis]);
   const aspects = analysis.landscape.aspects ?? [];
+  /**
+   * Systems view, C4-style: every system starts closed (one box each); opening one shows its
+   * components, together with the boxes of parts it shares with other systems.
+   */
+  const systemGroups = (open: string | null) =>
+    new Set(systemView(base, open).landscape.zones.filter((z) => !(open && z.display?.systems.length === 1 && z.display.systems[0] === open)).map((z) => z.id));
+  const isSystemId = (id: string | null): id is string => !!id && base.landscape.systems.some((s) => s.id === id);
   const switchView = (v: ViewMode) => {
     setViewMode(v);
-    setCollapsed(defaultCollapsed(base));
+    setCollapsed(v === 'systems' ? systemGroups(isSystemId(systemFocus) ? systemFocus : null) : defaultCollapsed(base));
+    setRefit(true);
     setSelection(null);
     setAspectFocus(null);
     // each view opens the panels that matter for it
@@ -195,7 +208,15 @@ export function App() {
     setAspectFocus(null);
     setSelection(null);
     const t = focusTargets(id);
-    if (display.isolate) {
+    if (viewMode === 'systems') {
+      // drill in: open this system (and what it shares), close the others
+      setCollapsed((prev) => {
+        const s = new Set([...prev].filter((x) => !x.startsWith('sys~')));
+        systemGroups(isSystemId(id) ? id : null).forEach((g) => s.add(g));
+        return s;
+      });
+      setRefit(true);
+    } else if (display.isolate) {
       setRefit(true); // the diagram is rebuilt with only these parts – fit once it is there
     } else if (t.members.length) {
       // the system's own box(es) in the systems view, else its members wherever they run
@@ -358,6 +379,18 @@ export function App() {
   }, [query, selection, mode, analysis, tree, collapsed, edges, edgeMap, ix, types, aspects, aspectFocus, aspectsOn, systemFocus]);
 
   // ----------------------------------------------------------- actions
+  /** In the systems view a click on a closed system opens it (C4: zoom into the system). */
+  const selectNode = (sel: Selection) => {
+    const z = sel?.kind === 'node' && viewMode === 'systems' && collapsed.has(sel.id) ? analysis.landscape.zones.find((x) => x.id === sel.id) : undefined;
+    if (z?.display?.systems.length === 1) {
+      focusSystem(z.display.systems[0]); // drill in; a second click shows the details
+      return;
+    } else if (z) {
+      toggle(z.id);
+      setRefit(true);
+    }
+    setSelection(sel);
+  };
   const toggle = useCallback((id: string) => {
     setCollapsed((prev) => {
       const s = new Set(prev);
@@ -369,6 +402,7 @@ export function App() {
 
   /** zones: show zone-to-zone traffic only · systems: hide what runs inside hosts/clusters · all: everything */
   const setLevel = (level: 'zones' | 'systems' | 'all') => {
+    if (viewMode === 'systems' && level === 'zones' && systemFocus) setSystemFocus(null); // back to the overview
     const s = new Set<string>();
     for (const n of tree.values()) {
       if (n.id === ROOT || !n.children.length) continue;
@@ -485,8 +519,8 @@ export function App() {
           </button>
         </div>
         <div className="group" title="Level of detail">
-          <button onClick={() => setLevel('zones')} title={viewMode === 'systems' ? 'Only systems – shows system-to-system traffic' : 'Only zones – shows zone-to-zone traffic'}>
-            {viewMode === 'systems' ? 'Boxes' : 'Zones'}
+          <button onClick={() => setLevel('zones')} title={viewMode === 'systems' ? 'All systems closed – one box each, with the traffic between them. Click a system to open it.' : 'Only zones – shows zone-to-zone traffic'}>
+            {viewMode === 'systems' ? 'Overview' : 'Zones'}
           </button>
           {viewMode === 'network' && (
             <button onClick={() => setLevel('systems')} title="Collapse hosts, clusters and namespaces">
@@ -606,18 +640,32 @@ export function App() {
           tint={tint}
           live={live}
           display={display}
+          insetRight={selection ? 400 : 0}
           insetLeft={54 + (showSystems || showAccess || showAspects || showLegend ? 342 : 0)}
           fitKey={viewMode}
-          onSelect={setSelection}
+          onSelect={selectNode}
           onToggle={toggle}
         />
 
-        {focusSet && (
+        {(focusSet || (viewMode === 'systems' && isSystemId(systemFocus))) && (
           <div className="filter-banner focus">
-            Showing only <b>{focusLabel(focusKey!)}</b>
-            <label>
-              <input type="checkbox" checked={filter.neighbours} onChange={() => setFilter((f) => ({ ...f, neighbours: !f.neighbours }))} /> with neighbours
-            </label>
+            {viewMode === 'systems' && isSystemId(systemFocus) ? (
+              <>
+                <button className="link" onClick={() => focusSystem(null)}>
+                  All systems
+                </button>
+                › <b>{focusLabel(focusKey!)}</b>
+              </>
+            ) : (
+              <>
+                Showing only <b>{focusLabel(focusKey!)}</b>
+              </>
+            )}
+            {focusSet && (
+              <label>
+                <input type="checkbox" checked={filter.neighbours} onChange={() => setFilter((f) => ({ ...f, neighbours: !f.neighbours }))} /> with neighbours
+              </label>
+            )}
             <button className="link" onClick={() => (focusSystem(null), focusAspect(null))}>
               show everything
             </button>

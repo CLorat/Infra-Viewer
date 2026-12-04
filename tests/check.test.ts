@@ -233,6 +233,12 @@ describe('systems', () => {
     expect(shared?.display?.systems).toEqual(['tms', 'wms']);
     expect(v.landscape.elements.find((e) => e.id === 'printer')?.zone).toBe(shared?.id);
   });
+  it('an opened system holds all its parts, shared ones included', () => {
+    const v = systemView(run(sys), 'wms');
+    expect(v.landscape.elements.find((e) => e.id === 'printer')?.zone).toBe('sys~wms');
+    expect(v.landscape.zones.some((z) => z.display?.systems.length === 2)).toBe(false);
+    expect(v.landscape.zones.find((z) => z.id === 'sys~tms')).toBeTruthy();
+  });
 });
 
 describe('server view', () => {

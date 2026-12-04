@@ -49,6 +49,10 @@ main { position: relative; flex: 1; overflow: hidden; }
 .node.selected .leaf-bg { stroke-width: 3px; }
 .zone-title { font-weight: 700; font-size: 14px; }
 .zone-sub { font-size: 11.5px; opacity: 0.85; }
+.system-box-title { font-weight: 700; font-size: 15px; }
+.system-box-desc { font-size: 11.5px; fill: #334155; }
+.system-box-open { font-size: 11.5px; font-weight: 600; }
+.node.system-box { cursor: zoom-in; }
 .container-title { font-weight: 700; font-size: 13px; fill: #1e293b; }
 .node-title { font-weight: 600; font-size: 13px; fill: #0f172a; }
 .node-sub { font-size: 11px; fill: #64748b; }

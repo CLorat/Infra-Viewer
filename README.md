@@ -414,7 +414,7 @@ A banner at the top shows the active filter, with *show all*. The view zooms to 
 | View | Shows | Use it for |
 |---|---|---|
 | **Network** | Zones / VLANs → hosts → components, as modelled | Where does what run, what is exposed |
-| **Systems** | One box per system. Elements shared by several systems get their own box (*TMS + WMS (new)*) with the systems' colours on top. Neighbours outside the systems are grouped on the left | Who owns what, what a system depends on, which devices are shared |
+| **Systems** | C4-style: starts as an **overview** with one closed box per system (name, owner, description) and the traffic between them. **Click a system to open it**: its box then holds all its parts, shared ones included, working together, and the other systems stay closed around it. Elements shared by several systems get their own box (*TMS + WMS (new)*) while no system is open. Neighbours outside the systems are grouped in *Outside these systems* | Who owns what, what a system consists of and depends on, which devices are shared |
 | **Servers** | Component connections rolled up to the network endpoints that carry them (the VM, physical host, cluster or appliance with the IP). Every server shows the components it runs | **What the firewall actually sees**, and which rules are needed |
 
 In the Servers view, **Needed rules** lists every flow that crosses a firewall, with source and destination IPs, port, the matching rule and how many component connections need it. A flow is *allowed*, *missing* (no rule) or *denied*. Click a row to see the flow and the component connections behind it, filter for missing flows, or download it as CSV for the firewall team. The same list is available on the command line:
@@ -425,7 +425,11 @@ npm run rules -- --missing    # only what is not allowed yet (exit 1 if any)
 npm run rules -- --csv > flows.csv
 ```
 
-![systems view – shared printers and scanners in their own boxes](docs/systems.png)
+In the Systems view, *Overview* (toolbar) or *All systems* in the banner closes everything again; *All* opens every system. With *Selecting a system shows only its parts* on (Display menu), an opened system shows only the systems it talks to; turn it off to keep every system on the canvas.
+
+![systems view – overview, one box per system](docs/systems.png)
+
+![systems view – WMS (new) opened: all its parts, the systems it talks to closed around it](docs/system-open.png)
 
 ![servers view – needed rules and the component connections behind a flow](docs/servers.png)
 

@@ -45,6 +45,8 @@ interface Props {
   display?: Pick<Display, 'interfaces' | 'aspectBadges' | 'findingBadges'>;
   /** Pixels on the left covered by the rail and open panels – fitting keeps clear of them. */
   insetLeft?: number;
+  /** Width covered on the right (details sidebar). */
+  insetRight?: number;
   /** Changing this re-fits the view (e.g. when switching between views). */
   fitKey?: string;
   onSelect(sel: Selection): void;
@@ -70,11 +72,11 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
     if (!layout || !wrap.current) return;
     const full = wrap.current.clientWidth;
     const left = Math.min(props.insetLeft ?? 0, full * 0.4);
-    const W = full - left;
+    const W = full - left - Math.min(props.insetRight ?? 0, full * 0.35);
     const H = wrap.current.clientHeight;
     const k = clamp(Math.min(W / (layout.width ?? 1), H / (layout.height ?? 1)) * 0.95, 0.05, 2);
     setT({ k, x: left + (W - (layout.width ?? 0) * k) / 2, y: (H - (layout.height ?? 0) * k) / 2 });
-  }, [layout, props.insetLeft]);
+  }, [layout, props.insetLeft, props.insetRight]);
 
   const focus = useCallback(
     (id: string) => {
@@ -99,12 +101,12 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
       const x1 = Math.max(...bs.map((b) => b.x + b.w));
       const y1 = Math.max(...bs.map((b) => b.y + b.h));
       const left = Math.min(props.insetLeft ?? 0, wrap.current.clientWidth * 0.4);
-      const W = wrap.current.clientWidth - left;
+      const W = wrap.current.clientWidth - left - Math.min(props.insetRight ?? 0, wrap.current.clientWidth * 0.35);
       const H = wrap.current.clientHeight;
       const k = clamp(Math.min(W / (x1 - x0 + 120), H / (y1 - y0 + 120), 1.4), 0.1, 2);
       setT({ k, x: left + W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k });
     },
-    [boxes, props.insetLeft],
+    [boxes, props.insetLeft, props.insetRight],
   );
 
   const zoomBy = useCallback((f: number, cx?: number, cy?: number) => {
@@ -223,6 +225,36 @@ export const Canvas = forwardRef<CanvasHandle, Props>(function Canvas(props, ref
             </g>
             <ToggleButton x={w - 14} y={36} expanded onClick={click(() => onToggle(n.id))} />
             {children}
+          </g>
+        );
+      }
+      if (z.display) {
+        // systems view: a closed system is one C4-style box – click opens it
+        const lines = wrapText(z.description ?? '', 40, 2);
+        const n0 = countDescendants(tree, n.id);
+        return (
+          <g key={n.id} {...common} className={`${common.className} system-box`}>
+            <title>{`${z.name} – click to open`}</title>
+            <rect width={w} height={h} rx={12} fill={st.stroke} fillOpacity={0.1} stroke={st.stroke} strokeWidth={isSel ? 3.5 : 2} />
+            {z.display.systems.length > 1 && <SystemStripes systems={z.display.systems} systemsById={systemsById} w={w} />}
+            <SvgIcon name={z.icon} fallback="layout-grid" x={14} y={14} size={22} color={st.stroke} />
+            <text x={44} y={30} className="system-box-title" fill={st.stroke}>
+              {z.name.length > 24 ? z.name.slice(0, 23) + '…' : z.name}
+            </text>
+            <text x={44} y={44} className="zone-sub" fill={st.stroke}>
+              {st.label}
+            </text>
+            {lines.map((l, i) => (
+              <text key={i} x={16} y={66 + i * 14} className="system-box-desc">
+                {l}
+              </text>
+            ))}
+            <text x={16} y={h - 12} className="zone-sub" fill={st.stroke}>
+              {n0} {n0 === 1 ? 'part' : 'parts'}
+            </text>
+            <text x={w - 14} y={h - 12} textAnchor="end" className="system-box-open" fill={st.stroke}>
+              open ›
+            </text>
           </g>
         );
       }
@@ -508,3 +540,18 @@ function worstSeverity(e: EdgeInfo, sev: Map<string, { error: number; warning: n
   return worst;
 }
 
+/** Word-wrap for SVG text: at most `max` lines of about `width` characters. */
+function wrapText(text: string, width: number, max: number): string[] {
+  const lines: string[] = [];
+  let cur = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (cur && (cur + ' ' + word).length > width) {
+      lines.push(cur);
+      cur = word;
+      if (lines.length === max) break;
+    } else cur = cur ? cur + ' ' + word : word;
+  }
+  if (lines.length < max && cur) lines.push(cur);
+  else if (lines.length === max && cur) lines[max - 1] = lines[max - 1].replace(/.?$/, '…');
+  return lines;
+}

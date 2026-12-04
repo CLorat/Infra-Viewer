@@ -181,11 +181,13 @@ export function serverView(a: Analysis): Analysis {
 // systems go into a box for that combination ("TMS + WMS"), so each element
 // is still drawn exactly once. Direct neighbours outside the systems are shown
 // in an "outside" box for context.
+// With `open` (a system id), that system's box holds *all* its parts, shared
+// ones included – opening a system shows everything it consists of together.
 // ---------------------------------------------------------------------------
 
 export const OUTSIDE = 'sys~outside';
 
-export function systemView(a: Analysis): Analysis {
+export function systemView(a: Analysis, open?: string | null): Analysis {
   const { systems, elements, connections } = a.landscape;
   const order = new Map(systems.map((s, i) => [s.id, i]));
   const sysById = new Map(systems.map((s) => [s.id, s]));
@@ -197,7 +199,7 @@ export function systemView(a: Analysis): Analysis {
     if (members.has(c.to) && !members.has(c.from)) neighbours.add(c.from);
   }
   const groupKey = (e: Element) =>
-    e.systems.length ? [...e.systems].sort((x, y) => (order.get(x) ?? 0) - (order.get(y) ?? 0)).join('+') : '';
+    open && e.systems.includes(open) ? open : e.systems.length ? [...e.systems].sort((x, y) => (order.get(x) ?? 0) - (order.get(y) ?? 0)).join('+') : '';
   const groupId = (e: Element) => (members.has(e.id) ? `sys~${groupKey(e)}` : OUTSIDE);
 
   const zones: Zone[] = [];
@@ -213,6 +215,12 @@ export function systemView(a: Analysis): Analysis {
       icon: ss.length === 1 ? ss[0].icon ?? 'layout-grid' : id === OUTSIDE ? 'circle-dashed' : 'layers',
       cidrs: [],
       microsegmented: false,
+      description:
+        id === OUTSIDE
+          ? 'What these systems talk to directly'
+          : ss.length > 1
+            ? `Parts used by ${ss.map((s) => s.name).join(' and ')}`
+            : ss[0].description,
       display: {
         color: ss[0]?.color ?? '#94a3b8',
         subtitle:

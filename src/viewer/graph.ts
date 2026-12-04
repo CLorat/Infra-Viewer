@@ -157,6 +157,9 @@ export function countDescendants(tree: Map<string, TreeNode>, id: string): numbe
 // ---------------------------------------------------------------------------
 
 export const NODE_W = 220;
+/** A collapsed system in the systems view: a C4-style box with name and description. */
+export const SYSTEM_BOX_W = 250;
+export const SYSTEM_BOX_H = 112;
 export const HEADER_H = 46;
 export const ROW_H = 18;
 export const ZONE_HEADER = 34;
@@ -328,8 +331,8 @@ export async function layout(a: Analysis, tree: Map<string, TreeNode>, view: Vie
     const titleW = Math.max(textWidth(n.element?.name ?? n.zone?.name ?? id, 7.5), textWidth(sub, 6.2)) + 70;
     return {
       id,
-      width: Math.max(NODE_W, Math.min(360, titleW)),
-      height: n.kind === 'zone' ? 70 : HEADER_H + ifaces.length * ROW_H + (ifaces.length ? 8 : 6) + badgeH,
+      width: n.zone?.display ? SYSTEM_BOX_W : Math.max(NODE_W, Math.min(360, titleW)),
+      height: n.kind === 'zone' ? (n.zone?.display ? SYSTEM_BOX_H : 70) : HEADER_H + ifaces.length * ROW_H + (ifaces.length ? 8 : 6) + badgeH,
       ports,
       layoutOptions: { ...column(id), 'elk.portConstraints': 'FIXED_POS' },
     };
