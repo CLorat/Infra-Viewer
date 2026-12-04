@@ -2,7 +2,7 @@
 
 > Paste everything below the line into a new Claude Code session that has these repositories attached:
 > **CLorat/Infra-Viewer** (prototype, read only), **CLorat/Tarol-Svelte**, **CLorat/Tarol-Net**, **CLorat/Tarol-Language**,
-> and the target repository (fill in below).
+> and **CLorat/Tarol-Atlas** (the target).
 
 ---
 
@@ -10,9 +10,9 @@ You are building a **product** from a working prototype. Work autonomously until
 
 ## Target
 
-- Target repository: `CLorat/<TARGET-REPO>`. If it is empty, start from scratch. If it already has content, read it first and build on it.
+- Target repository: **`CLorat/Tarol-Atlas`**. It already has content: read it first, and build on what is there instead of replacing it. If something in it conflicts with this brief, say what conflicts in `docs/analysis.md` and decide in an ADR.
 - Working branch: `main` is protected, so work on `feature/initial-product` and push regularly. Small commits, each one builds and passes its tests.
-- Product working name: **Tarol Landscape**. It describes an on-premise IT and application landscape as code (in git), checks it, and shows it as navigable diagrams.
+- Product name: **Tarol Atlas**. It is a **web app**: the Tarol-Net server serves the Svelte UI and the API, and people use it in the browser. It describes an on-premise IT and application landscape as code (in git), checks it, and shows it as navigable diagrams.
 
 ## Sources to study first (phase 0, read, don't copy blindly)
 
@@ -70,7 +70,8 @@ In scope now:
    - Port the views: network, systems, servers / required-rule flows.
    - Port the prototype's tests as the acceptance suite, and add tests where the port changed behaviour.
 3. **The server**, on Tarol-Net
-   - Self-hosted on premise: one container / one service.
+   - It serves the web app (the built Svelte UI) and the API from one process.
+   - Self-hosted on premise, and it must run on **any** server: Linux or Windows, as a container or as a plain service (systemd / Windows service), behind any reverse proxy. Don't depend on cloud services.
    - It reads a git repository of landscape files: a local path or clone/pull from a URL. It re-analyzes on change through a file watcher or webhook.
    - REST (or whatever Tarol-Net standardises) for:
      - model
@@ -78,7 +79,7 @@ In scope now:
      - views
      - required flows (also as CSV)
      - search
-   - It also works **without a server**: a CLI (`check`, `rules`, `export`) for CI pipelines, exit code ≠ 0 on errors.
+   - Secondary: a small CLI (`check`, `rules`, `export`) on the same engine, so CI pipelines can validate a landscape repository without the server. Exit code ≠ 0 on errors.
 4. **The viewer**, on Tarol-Svelte
    - Functionally equal to the prototype, with a cleaner product UX:
      - Network view
@@ -122,10 +123,10 @@ Keep `PROGRESS.md` at the repository root: phase, status, what's next, open deci
 | 1 | Repo skeleton on Tarol-Net + Tarol-Svelte, CI (build, test, lint), README with quick start | `build` and the empty test suite pass in CI |
 | 2 | Language: grammar or schema, parser, resolver, diagnostics, prototype YAML converter, language reference docs | The prototype example landscape loads with 0 errors; tests for every construct and every diagnostic |
 | 3 | Analysis engine: all prototype checks and views ported | Ported prototype tests pass; the findings for the example landscape match the prototype's, with differences listed and justified in `docs/port-notes.md` |
-| 4 | Server and CLI: git source, watcher, API, CSV export, `check` / `rules` CLI | Integration tests against a temp git repo; container image builds and starts; `check` exit codes tested |
+| 4 | Server and CLI: serves the web app, git source, watcher, API, CSV export, `check` / `rules` CLI | Integration tests against a temp git repo; runs both as a container and as a plain service on Linux and Windows; `check` exit codes tested |
 | 5 | Viewer: all views and features listed above | Playwright end-to-end tests for overview → open system → isolate → back, filter, search, display presets, attack surface, needed rules; screenshots in `docs/` |
 | 6 | Product polish: onboarding (empty state, "load example"), error states, keyboard shortcuts, accessibility basics, performance check with a generated landscape of 500 elements / 2000 connections (layout < 3 s) | Checklist in `PROGRESS.md` all ticked |
-| 7 | Documentation: README, language reference, operating guide (deploy on premise, configure git source, backup), extension points | A new person can follow the README from clone to a running server |
+| 7 | Documentation: README, language reference, operating guide (deploy on premise as a container or service, reverse proxy, configure git source, backup), extension points | A new person can follow the README from clone to a running server |
 
 ## Working rules
 
